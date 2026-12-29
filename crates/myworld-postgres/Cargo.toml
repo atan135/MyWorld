@@ -1,0 +1,13 @@
+[package]
+name = "myworld-postgres"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+myworld-core = { path = "../myworld-core" }
+sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio", "json"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt"] }

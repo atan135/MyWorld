@@ -1,6 +1,6 @@
 # MyWorld 协作指南
 
-适用于本仓库。当前工作是记录和验证设计。按用户当次任务确定是否进入实现阶段。
+适用于本仓库。项目正在实现 Rust 混合 ECS 内核和 PostgreSQL 快照存取。按用户当次任务确定开发范围。
 
 ## 开始工作
 
@@ -30,4 +30,5 @@
 
 - 设计文档使用中文和仓库相对链接。文档改动检查路径、术语、状态标注及 Git 差异。
 - 有实现时，依据实际技术栈执行相关测试，记录可复现的启动与验证方法。优先检查局部感知、多人结算、断线和历史回放边界。
+- Rust 工作区运行 `cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings` 和 `cargo test --locked --workspace --all-targets`。涉及快照存取时另行运行[隔离的 PostgreSQL 测试](docs/hybrid-ecs.md)，默认测试命令会跳过这一项。
 - 如实说明完成了什么、哪些未验证、哪些仍为设计。保留用户已有工作，只提交任务相关内容。

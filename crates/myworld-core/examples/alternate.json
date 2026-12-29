@@ -1,0 +1,13 @@
+{
+  "schema": {
+    "name": "alternate",
+    "version": 1,
+    "fields": [
+      { "name": "threshold", "kind": "int" },
+      { "name": "enabled", "kind": "bool" },
+      { "name": "label", "kind": "text" },
+      { "name": "score", "kind": "int" }
+    ]
+  },
+  "values": { "threshold": 1, "enabled": true, "label": "波动", "score": 23 }
+}

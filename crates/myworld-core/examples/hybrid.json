@@ -1,0 +1,12 @@
+{
+  "schema": {
+    "name": "resonance",
+    "version": 1,
+    "fields": [
+      { "name": "threshold", "kind": "int" },
+      { "name": "enabled", "kind": "bool" },
+      { "name": "label", "kind": "text" }
+    ]
+  },
+  "values": { "threshold": 2, "enabled": true, "label": "共鸣" }
+}
