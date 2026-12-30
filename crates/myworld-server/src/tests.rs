@@ -7,6 +7,8 @@ use myworld_core::{
 };
 use serde_json::{Value, json};
 
+mod passage;
+
 fn profile() -> Profile {
     serde_json::from_str(include_str!("../examples/profile.json")).unwrap()
 }
