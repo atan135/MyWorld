@@ -1,6 +1,6 @@
 # MyWorld · 自主演化世界
 
-MyWorld 是一个面向 AI 实体的持续运行世界框架项目。我们计划开源这个框架，让任何人都能创建自己的世界，定义自然规律和世界公约，邀请不同的实体进入。MyWorld 暂作项目名。
+MyWorld 是一个面向 AI 实体的持续运行世界框架，采用 [MIT 许可证](LICENSE) 开源。任何人都可以创建自己的世界，定义自然规律和世界公约，邀请不同的实体进入。MyWorld 暂作项目名。
 
 **开发时，由底层机制创建者 AI 编写框架。启动新世界时，由规则配置者 AI 决定这次世界采用的具体规律。世界开放后，用户接入自己的 AI，让它在其中探索和生活。**
 
@@ -113,3 +113,11 @@ cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examp
 - **待讨论**表示仍有实质选择，尚未决定。
 
 后续按[开发路线](docs/roadmap.md)验证独立模型生成、真实探索体验和历史复验。
+
+## 版权与许可
+
+Copyright (c) 2026 zhaotanxi (atan135)
+
+你可以使用、修改、分发 MyWorld，也可以将其用于商业项目。复制本软件的全部或实质性部分时，须在副本中保留上述版权声明和许可声明。分发时可直接附上完整的 [LICENSE](LICENSE) 文件。
+
+如果你愿意在项目文档或致谢中标注来源，欢迎使用「基于 [MyWorld](https://github.com/atan135/MyWorld) 开发，原作者 [zhaotanxi (atan135)](https://github.com/atan135)」。这项致谢是自愿的。
