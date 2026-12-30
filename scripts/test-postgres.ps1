@@ -42,6 +42,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL integration test failed' }
     cargo test --locked -p myworld-genesis --lib -- --ignored
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL genesis test failed' }
+    cargo test --locked -p myworld-server --lib -- --ignored
+    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL runtime test failed' }
 } finally {
     $env:MYWORLD_TEST_DATABASE_URL = $oldUrl
     Pop-Location

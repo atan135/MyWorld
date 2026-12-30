@@ -1,0 +1,20 @@
+[package]
+name = "myworld-server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+myworld-core = { path = "../myworld-core" }
+myworld-genesis = { path = "../myworld-genesis" }
+myworld-postgres = { path = "../myworld-postgres" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "net", "sync"] }
+sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio", "json"] }
+serde.workspace = true
+serde_json.workspace = true
+rand = "0.8"
+tempfile = "3"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json"] }

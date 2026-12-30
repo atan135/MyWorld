@@ -163,6 +163,11 @@ impl RuleEngine {
         Ok(self.world.set_cell(position, value)?)
     }
 
+    /// Apply a validated host movement before the natural evolution phase.
+    pub fn set_position(&mut self, id: EntityId, position: Position) -> Result<(), RuleError> {
+        Ok(self.world.set_position(id, position)?)
+    }
+
     fn enabled(&self, rule: usize) -> bool {
         let Column::Bool(flags) = &self.world.tables[self.control_table].columns[ENABLED] else {
             unreachable!()

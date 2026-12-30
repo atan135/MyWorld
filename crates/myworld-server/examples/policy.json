@@ -1,0 +1,32 @@
+{
+  "brief": "Public local demo with paired changes and an independent clock.",
+  "max_attempts": 1,
+  "max_cells": 21,
+  "max_rules": 5,
+  "trial_steps": 6,
+  "probes": [
+    {
+      "name": "paired",
+      "writes": [
+        {
+          "x": 2,
+          "y": 1,
+          "state": 9
+        },
+        {
+          "x": 4,
+          "y": 1,
+          "state": 9
+        }
+      ],
+      "after": 1,
+      "expect": [
+        {
+          "x": 3,
+          "y": 1,
+          "state": 9
+        }
+      ]
+    }
+  ]
+}

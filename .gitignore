@@ -1,5 +1,8 @@
 /target/
 /.myworld/
+**/world-*/actor-*.key
+runtime-*.started
+runtime-*.json
 .env
 .env.*
 !.env.example

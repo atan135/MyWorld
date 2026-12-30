@@ -1,0 +1,63 @@
+use super::{CREATE_RUNTIME, Runtime};
+use crate::{Action, Command, Request, Result};
+use myworld_genesis::{CREATE_GENESIS, Store};
+use myworld_postgres::{CREATE_TABLE, load};
+use sqlx::{Connection, PgConnection};
+
+#[tokio::test]
+#[ignore = "requires MYWORLD_TEST_DATABASE_URL for an isolated test database"]
+async fn atomic_runtime_commit_restart_and_failed_step() -> Result<()> {
+    let mut conn = PgConnection::connect(&std::env::var("MYWORLD_TEST_DATABASE_URL")?).await?;
+    sqlx::query("SET search_path TO pg_temp")
+        .execute(&mut conn)
+        .await?;
+    for ddl in [CREATE_TABLE, CREATE_GENESIS, CREATE_RUNTIME] {
+        sqlx::query(&ddl.replacen("CREATE TABLE", "CREATE TEMP TABLE", 1))
+            .execute(&mut conn)
+            .await?;
+    }
+    let id = "runtime";
+    let profile = || serde_json::from_str(include_str!("../../examples/profile.json")).unwrap();
+    let store = Store::postgres(conn, id).await?;
+    let mut runtime = Runtime::open(store, None, profile(), true).await?;
+    let request = || {
+        Command::Submit(Request {
+            id: 1,
+            at: Some(1),
+            action: Action::Operate {
+                code: 42,
+                x: 2,
+                y: 1,
+            },
+        })
+    };
+    runtime.room.handle("alpha", request())?;
+    runtime.commit(false).await?;
+    let mut runtime = Runtime::open(runtime.store, None, profile(), false).await?;
+    assert_eq!(
+        runtime.room.handle("alpha", request())?.0["status"],
+        "queued"
+    );
+    runtime.room.step()?;
+    runtime.commit(true).await?;
+    let saved = runtime.room.engine.world().snapshot();
+    assert_eq!(saved.cells[9], 2);
+    let mut runtime = Runtime::open(runtime.store, None, profile(), false).await?;
+    assert_eq!(
+        runtime.room.handle("alpha", request())?.0["status"],
+        "settled"
+    );
+    assert_eq!(runtime.room.engine.world().snapshot(), saved);
+    sqlx::query("ALTER TABLE myworld_runtime ADD CONSTRAINT pause CHECK(tick<2)")
+        .execute(runtime.store.postgres_connection().unwrap())
+        .await?;
+    runtime.room.step()?;
+    assert!(runtime.commit(true).await.is_err());
+    let latest = load(runtime.store.postgres_connection().unwrap(), id, i64::MAX)
+        .await?
+        .unwrap();
+    assert_eq!(latest.snapshot(), saved);
+    let reopened = Runtime::open(runtime.store, None, profile(), false).await?;
+    assert_eq!(reopened.room.engine.world().snapshot(), saved);
+    Ok(())
+}

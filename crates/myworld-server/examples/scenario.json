@@ -1,0 +1,141 @@
+{
+  "width": 7,
+  "height": 3,
+  "cells": [
+    7, 7, 7, 7, 7, 7, 83,
+    7, 7, 4, 4, 4, 7, 7,
+    7, 7, 7, 7, 7, 7, 7
+  ],
+  "program": {
+    "version": 1,
+    "rules": [
+      {
+        "id": "pair",
+        "target": {
+          "scope": "cells"
+        },
+        "when": [
+          {
+            "op": "eq",
+            "args": [
+              {
+                "op": "cell"
+              },
+              4
+            ]
+          },
+          {
+            "op": "eq",
+            "args": [
+              {
+                "op": "count4",
+                "args": [
+                  9
+                ]
+              },
+              2
+            ]
+          }
+        ],
+        "effects": [
+          {
+            "op": "set_cell",
+            "value": 9
+          }
+        ]
+      },
+      {
+        "id": "cool",
+        "target": {
+          "scope": "cells"
+        },
+        "when": [
+          {
+            "op": "eq",
+            "args": [
+              {
+                "op": "cell"
+              },
+              9
+            ]
+          }
+        ],
+        "effects": [
+          {
+            "op": "set_cell",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "id": "recover",
+        "target": {
+          "scope": "cells"
+        },
+        "when": [
+          {
+            "op": "eq",
+            "args": [
+              {
+                "op": "cell"
+              },
+              2
+            ]
+          }
+        ],
+        "effects": [
+          {
+            "op": "set_cell",
+            "value": 4
+          }
+        ]
+      },
+      {
+        "id": "phase-a",
+        "target": {
+          "scope": "cells"
+        },
+        "when": [
+          {
+            "op": "eq",
+            "args": [
+              {
+                "op": "cell"
+              },
+              83
+            ]
+          }
+        ],
+        "effects": [
+          {
+            "op": "set_cell",
+            "value": 84
+          }
+        ]
+      },
+      {
+        "id": "phase-b",
+        "target": {
+          "scope": "cells"
+        },
+        "when": [
+          {
+            "op": "eq",
+            "args": [
+              {
+                "op": "cell"
+              },
+              84
+            ]
+          }
+        ],
+        "effects": [
+          {
+            "op": "set_cell",
+            "value": 83
+          }
+        ]
+      }
+    ]
+  }
+}

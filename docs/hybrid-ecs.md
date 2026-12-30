@@ -64,3 +64,5 @@ PostgreSQL 测试默认跳过。Windows 上可以运行[隔离测试脚本](../s
 脚本使用本地 PostgreSQL 16 工具，在 `target` 下创建临时集群，绑定本机回环地址的临时端口，使用随机凭据并在测试后关闭清理。它不使用日常数据库连接。[集成测试](../crates/myworld-postgres/tests/postgres.rs)只建立临时表，检查跨世界隔离、重复主键、事务回滚、按时间查询、中文和整数边界值，以及未知快照版本拒绝恢复。它还会保存已停用规则的世界，读回后比较下一步的结算结果和完整快照。
 
 脚本同时运行[创世存储测试](../crates/myworld-genesis/src/store/tests.rs)。[创世程序](genesis.md)会核对第 0 步快照、最新快照中的规则原文和已采用的候选配置。
+
+另有[运行器事务测试](../crates/myworld-server/src/persist/tests.rs)，检查第 0 步登记的实体和预约、首步提交与恢复，并在更新进度时强制制造失败，确认同一步的 ECS 快照也会回滚。

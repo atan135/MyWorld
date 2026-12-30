@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/myworld-core", "crates/myworld-postgres", "crates/myworld-genesis"]
+members = ["crates/myworld-core", "crates/myworld-postgres", "crates/myworld-genesis", "crates/myworld-server"]
 resolver = "3"
 
 [workspace.package]

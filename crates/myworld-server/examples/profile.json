@@ -1,0 +1,45 @@
+{
+  "tick_ms": 1000,
+  "view": 1,
+  "hearing": 2,
+  "reach": 1,
+  "observe_gap": 1,
+  "action_gap": 2,
+  "speech_gap": 2,
+  "horizon": 60,
+  "action_conflict": "cancel",
+  "residents": {
+    "alpha": {
+      "x": 2,
+      "y": 1
+    },
+    "beta": {
+      "x": 4,
+      "y": 1
+    }
+  },
+  "operations": [
+    {
+      "code": 17,
+      "transitions": [
+        [
+          7,
+          4
+        ],
+        [
+          4,
+          7
+        ]
+      ]
+    },
+    {
+      "code": 42,
+      "transitions": [
+        [
+          4,
+          9
+        ]
+      ]
+    }
+  ]
+}

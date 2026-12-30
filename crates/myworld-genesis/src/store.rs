@@ -31,6 +31,14 @@ impl Store {
         &self.id
     }
 
+    /// Use the same dedicated, world-locked connection for runtime commits.
+    pub fn postgres_connection(&mut self) -> Option<&mut PgConnection> {
+        match &mut self.backend {
+            Backend::Postgres(conn) => Some(conn),
+            Backend::Disk { .. } => None,
+        }
+    }
+
     pub fn directory(root: &Path, id: &str) -> Result<Self> {
         validate_id(id)?;
         std::fs::create_dir_all(root)?;
