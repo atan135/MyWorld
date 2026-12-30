@@ -40,6 +40,8 @@ try {
     $env:MYWORLD_TEST_DATABASE_URL = "postgres://myworld_test:$pw@127.0.0.1:$port/postgres?sslmode=disable"
     cargo test --locked -p myworld-postgres --test postgres -- --ignored
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL integration test failed' }
+    cargo test --locked -p myworld-genesis --lib -- --ignored
+    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL genesis test failed' }
 } finally {
     $env:MYWORLD_TEST_DATABASE_URL = $oldUrl
     Pop-Location

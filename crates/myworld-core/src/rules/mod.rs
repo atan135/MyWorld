@@ -146,6 +146,14 @@ impl RuleEngine {
         &self.world
     }
 
+    /// Exact installed JSON for trusted server-side checkpoint comparison.
+    pub fn program_source(&self) -> &str {
+        let Column::Text(source) = &self.world.tables[BOOK].columns[0] else {
+            unreachable!("program schema validated on install or resume")
+        };
+        &source[0]
+    }
+
     pub fn into_world(self) -> World {
         self.world
     }

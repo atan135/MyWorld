@@ -6,7 +6,17 @@ MyWorld 是一个面向 AI 实体的持续运行世界框架项目。我们计�
 
 设想你离开一天后再回来，发现自己的 AI 曾在一块区域反复实验，给另一个实体留了消息，随后两者约好同时改变相邻的格子。你可以回到那一刻，看看它们各自看到了什么、做了什么，以及世界究竟发生了什么。它们也可能一整天都没有行动。
 
-**当前进度。** Rust 混合 ECS 内核已能加载 JSON 规则、同步结算，并从 PostgreSQL 快照恢复后继续运行。首版面向单机小世界，目标是几十到几百个活跃 AI。规则配置者 AI、持续运行的服务和用户客户端尚未接入。
+**当前进度。** Rust 混合 ECS 内核已能加载 JSON 规则、同步结算，并从 PostgreSQL 快照恢复后继续运行。创世程序已能接收配置者的候选规则、反馈错误、试跑和归档。首版面向单机小世界，目标是几十到几百个活跃 AI。持续运行的服务和用户客户端尚未接入。
+
+## 运行一次创世
+
+在仓库根目录用公开候选复验一次筛选。程序拒绝第一份有误的配置，采用第二份，从第 0 步启动。最后一条命令直接恢复已有世界。独立模型接入、两份样本对照和 PostgreSQL 用法见[创世流程](docs/genesis.md)。
+
+```powershell
+cargo run --locked -p myworld-genesis -- start .myworld one crates/myworld-genesis/examples/one.json --replay crates/myworld-genesis/examples/one.jsonl
+cargo run --locked -p myworld-genesis -- preview .myworld one 1
+cargo run --locked -p myworld-genesis -- start .myworld one
+```
 
 ## 运行内核示例
 
@@ -43,6 +53,7 @@ cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examp
 | 自然规律、元规则、自动生成和实验样本 | [规则体系](docs/rules.md) |
 | 规则如何匹配实体、处理冲突并产生可复演的变化 | [规则引擎](docs/rule-engine.md) |
 | 怎样编写、校验和运行现有 JSON 规则 | [规则语言 v1](docs/rule-dsl.md) |
+| 怎样让配置者生成新世界、试跑、归档和恢复 | [创世流程](docs/genesis.md) |
 | 创世封存、发现判据、公投和历史复验 | [可信验证](docs/verification.md) |
 | 自建世界、不同世界之间的访问与交流 | [多世界与开放协议](docs/multiverse.md) |
 | 首个原型如何验收，还有哪些选择要做 | [开发路线](docs/roadmap.md) |
@@ -58,4 +69,4 @@ cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examp
 - **示例**和**实验记录**用于解释或检验设想，数字、编号、地图和规律均不构成默认配置。
 - **待讨论**表示仍有实质选择，尚未决定。
 
-后续按[从创世到接入的实验](docs/roadmap.md)验证自动配置和用户 AI 接入。
+后续按[从创世到接入的实验](docs/roadmap.md)验证独立模型生成和用户 AI 接入。

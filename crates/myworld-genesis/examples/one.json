@@ -1,0 +1,59 @@
+{
+  "brief": "Use a four-state grid. A resting 4 becomes active 9 exactly when 1 orthogonal neighbor is active. Active 9 cools to 2, then 2 rests at 4. Other states persist.",
+  "max_attempts": 3,
+  "max_cells": 9,
+  "max_rules": 3,
+  "trial_steps": 6,
+  "initial": {
+    "width": 3,
+    "height": 1,
+    "cells": [
+      9,
+      4,
+      9
+    ]
+  },
+  "probes": [
+    {
+      "name": "both",
+      "writes": [],
+      "after": 1,
+      "expect": [
+        { "x": 1, "y": 0, "state": 4 },
+        { "x": 0, "y": 0, "state": 2 },
+        { "x": 2, "y": 0, "state": 2 }
+      ]
+    },
+    {
+      "name": "left",
+      "writes": [
+        { "x": 2, "y": 0, "state": 7 }
+      ],
+      "after": 1,
+      "expect": [
+        { "x": 1, "y": 0, "state": 9 }
+      ]
+    },
+    {
+      "name": "right",
+      "writes": [
+        { "x": 0, "y": 0, "state": 7 }
+      ],
+      "after": 1,
+      "expect": [
+        { "x": 1, "y": 0, "state": 9 }
+      ]
+    },
+    {
+      "name": "neither",
+      "writes": [
+        { "x": 0, "y": 0, "state": 7 },
+        { "x": 2, "y": 0, "state": 7 }
+      ],
+      "after": 1,
+      "expect": [
+        { "x": 1, "y": 0, "state": 4 }
+      ]
+    }
+  ]
+}
