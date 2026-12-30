@@ -1,67 +1,86 @@
-//! Example system. Only this example knows what a threshold or state 9 means.
-use myworld_core::{Column, Position, Record, Schema, World};
-use serde::Deserialize;
-use std::{env, error::Error, fs};
+//! The executable knows how to load and run a world, not which states trigger a change.
+use myworld_core::{
+    World,
+    rules::{Operators, RuleEngine},
+};
+use std::{env, error::Error, fs, process::ExitCode};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Config {
-    schema: Schema,
-    values: Record,
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-    let input = match env::args_os().nth(1) {
+fn run() -> Result<(), Box<dyn Error>> {
+    let ops = Operators::default();
+    let mut args = env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "--operators").is_some() {
+        if args.next().is_some() {
+            return Err("usage: hybrid --operators".into());
+        }
+        let rows: Vec<_> = ops.signatures().map(|(op, inputs, output)|
+            serde_json::json!({"op":op, "inputs":inputs, "output":output})
+        ).collect();
+        println!("{}", serde_json::to_string(&rows)?);
+        return Ok(());
+    }
+    let check = args.next_if(|arg| arg == "--check").is_some();
+    let input = match args.next() {
+        None if check => return Err("usage: hybrid --check FILE".into()),
         Some(path) => fs::read_to_string(path)?,
         None => include_str!("hybrid.json").to_owned(),
     };
-    let Config { schema, values } = serde_json::from_str(&input)?;
-    let name = schema.name.clone();
-    let version = schema.version;
-    let mut world = World::new(3, 1, vec![9, 4, 9])?;
-    let entity = world.spawn()?;
-    world.set_position(entity, Position { x: 1, y: 0 })?;
-    world.register(schema)?;
-    world.write(entity, &name, version, values)?;
-
-    let table = world.table(&name).unwrap();
-    let Some(Column::Int(thresholds)) = table.column("threshold") else {
-        return Err("example requires an integer threshold".into());
-    };
-    let Some(Column::Bool(enabled)) = table.column("enabled") else {
-        return Err("example requires a boolean enabled field".into());
-    };
-    let before = world.cells().to_vec();
-    // Resolve the sparse component into the grid's coordinates once before the pass.
-    let mut triggers = vec![None; before.len()];
-    for (i, &id) in table.entities().iter().enumerate() {
-        if enabled[i]
-            && let Some(pos) = world.position(id)
-        {
-            triggers[pos.x as usize] = Some(thresholds[i]);
+    if check && args.peek().is_some() {
+        return Err("usage: hybrid --check FILE".into());
+    }
+    let steps: u32 = args
+        .next()
+        .map(|s| s.to_string_lossy().parse())
+        .transpose()?
+        .unwrap_or(1);
+    if args.next().is_some() {
+        return Err("usage: hybrid [--operators | --check FILE | FILE [STEPS]]".into());
+    }
+    let mut engine = RuleEngine::from_json(&input, &ops)?;
+    if check {
+        println!(
+            "valid rules={} tick={}",
+            engine.rules().count(),
+            engine.world().tick()
+        );
+        return Ok(());
+    }
+    println!("tick=0 cells={:?}", engine.world().cells());
+    for i in 0..steps {
+        // Verify continuation at the final requested step without secretly running one extra tick.
+        let resumed = if i == steps - 1 {
+            let snapshot = engine.world().snapshot();
+            let restored =
+                World::restore(serde_json::from_slice(&serde_json::to_vec(&snapshot)?)?)?;
+            let copy = RuleEngine::resume(restored, &ops)?;
+            assert_eq!(copy.world().snapshot(), snapshot);
+            Some(copy)
+        } else {
+            None
+        };
+        let report = engine.step()?;
+        println!(
+            "tick={} cells={:?} matches={} accepted={}/{}",
+            report.tick,
+            engine.world().cells(),
+            report.matches,
+            report.accepted,
+            report.proposed
+        );
+        if let Some(mut copy) = resumed {
+            assert_eq!(report, copy.step()?);
+            assert_eq!(engine.world().snapshot(), copy.world().snapshot());
+            println!("snapshot=ok next_step=ok");
         }
     }
-    world.advance_grid(|world, pos, state| {
-        let neighbors = [pos.x - 1, pos.x + 1]
-            .into_iter()
-            .filter(|&x| world.cell(Position { x, y: pos.y }) == Some(9))
-            .count() as i64;
-        match state {
-            9 => 2,
-            2 => 4,
-            4 if triggers[pos.x as usize] == Some(neighbors) => 9,
-            _ => state,
-        }
-    })?;
-
-    let snapshot = world.snapshot();
-    let restored = World::restore(serde_json::from_slice(&serde_json::to_vec(&snapshot)?)?)?;
-    assert_eq!(restored.snapshot(), snapshot);
-    println!(
-        "component={name}@{version} entity={} tick={} {before:?} -> {:?} snapshot=ok",
-        entity.get(),
-        restored.tick(),
-        restored.cells()
-    );
     Ok(())
 }

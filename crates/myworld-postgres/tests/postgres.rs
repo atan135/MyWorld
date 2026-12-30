@@ -1,4 +1,7 @@
-use myworld_core::{Field, Kind, Position, Record, Schema, Value, World};
+use myworld_core::{
+    Field, Kind, Position, Record, Schema, Value, World,
+    rules::{Operators, RuleEngine},
+};
 use myworld_postgres::{CREATE_TABLE, Error, load, save};
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::error::Error as StdError;
@@ -79,7 +82,30 @@ async fn run(options: PgConnectOptions) -> Result<(), Box<dyn StdError>> {
     assert_eq!(restored.snapshot(), world.snapshot());
     assert!(restored.spawn()? > a);
 
-    sqlx::query("UPDATE myworld_ecs_snapshots SET format_version = 42 WHERE tick = 1")
+    let ops = Operators::default();
+    let mut original = RuleEngine::from_json(
+        r#"{
+        "width": 1, "height": 1, "cells": [4],
+        "schemas": [{"name":"zone","version":1,"fields":[{"name":"n","kind":"int"}]}],
+        "entities": [{"position":{"x":0,"y":0},"components":[{"name":"zone","version":1,"values":{"n":8}}]}],
+        "program":{"version":1,"rules":[
+            {"id":"触发","target":{"scope":"entities","component":"zone","version":1},"when":[],
+             "effects":[{"op":"add_field","field":"n","value":1},{"op":"set_cell","value":{"field":"n"}}]},
+            {"id":"一次性","target":{"scope":"cells"},"when":[],
+             "effects":[{"op":"set_enabled","rule":"一次性","value":false}]}
+        ]}
+    }"#,
+        &ops,
+    )?;
+    original.step()?;
+    save(&mut conn, "rules", original.world()).await?;
+    let mut resumed = RuleEngine::resume(load(&mut conn, "rules", 1).await?.unwrap(), &ops)?;
+    assert_eq!(resumed.world().snapshot(), original.world().snapshot());
+    assert_eq!(resumed.step()?, original.step()?);
+    assert_eq!(resumed.world().cells(), &[9]);
+    assert_eq!(resumed.world().snapshot(), original.world().snapshot());
+
+    sqlx::query("UPDATE myworld_ecs_snapshots SET format_version = 42 WHERE world_id = 'world-a' AND tick = 1")
         .execute(&mut conn)
         .await?;
     assert!(matches!(

@@ -6,18 +6,21 @@ MyWorld 是一个面向 AI 实体的持续运行世界框架项目。我们计�
 
 设想你离开一天后再回来，发现自己的 AI 曾在一块区域反复实验，给另一个实体留了消息，随后两者约好同时改变相邻的格子。你可以回到那一刻，看看它们各自看到了什么、做了什么，以及世界究竟发生了什么。它们也可能一整天都没有行动。
 
-**当前进度。** 已有可运行的 Rust 混合 ECS 内核示例和 PostgreSQL 快照存取。首版面向单机小世界，目标是几十到几百个活跃 AI。通用规则解释器、配置者 AI、持续运行的服务和用户客户端尚未实现。
+**当前进度。** Rust 混合 ECS 内核已能加载 JSON 规则、同步结算，并从 PostgreSQL 快照恢复后继续运行。首版面向单机小世界，目标是几十到几百个活跃 AI。规则配置者 AI、持续运行的服务和用户客户端尚未接入。
 
 ## 运行内核示例
 
-在仓库根目录使用支持 Rust 2024 的工具链运行以下两条命令。示例无需数据库或模型密钥。
+在仓库根目录使用支持 Rust 2024 的工具链运行以下命令。示例无需数据库或模型密钥。
 
 ```powershell
 cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examples/hybrid.json
 cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examples/alternate.json
+cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examples/oscillator.json 4
 ```
 
-两次使用同一个程序，初始格子都是 `[9, 4, 9]`。第一份配置得到 `[2, 9, 2]`，第二份配置得到 `[2, 4, 2]`。两份配置同时演示不同的组件名称和字段。输出中的 `snapshot=ok` 表示内存状态经 JSON 往返恢复后与原快照一致。数据库测试另见[混合 ECS 实现说明](docs/hybrid-ecs.md)。
+前两份配置从 `[9, 4, 9]` 出发，分别得到 `[2, 9, 2]` 和 `[2, 4, 2]`。第三份配置重现 3×3 网格的四步周期。三次运行使用同一个程序，邻居判断、状态编号和变化都写在 JSON 中。
+
+示例在最后一步之前保存 JSON 快照，再让恢复的世界与原世界分别走一步。`snapshot=ok next_step=ok` 表示恢复时的状态、随后一步的结算统计和最终快照均一致。另见[配置校验和算子目录](docs/rule-dsl.md)及[隔离数据库测试](docs/hybrid-ecs.md)。
 
 ## 核心约定
 
@@ -39,6 +42,7 @@ cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examp
 | 公约可以描述什么，进入世界时能读到什么 | [世界公约](docs/charter.md) |
 | 自然规律、元规则、自动生成和实验样本 | [规则体系](docs/rules.md) |
 | 规则如何匹配实体、处理冲突并产生可复演的变化 | [规则引擎](docs/rule-engine.md) |
+| 怎样编写、校验和运行现有 JSON 规则 | [规则语言 v1](docs/rule-dsl.md) |
 | 创世封存、发现判据、公投和历史复验 | [可信验证](docs/verification.md) |
 | 自建世界、不同世界之间的访问与交流 | [多世界与开放协议](docs/multiverse.md) |
 | 首个原型如何验收，还有哪些选择要做 | [开发路线](docs/roadmap.md) |
@@ -54,4 +58,4 @@ cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examp
 - **示例**和**实验记录**用于解释或检验设想，数字、编号、地图和规律均不构成默认配置。
 - **待讨论**表示仍有实质选择，尚未决定。
 
-下一步把示例中的固定运算提取为可校验的规则表达式，逐步完成[从创世到接入的实验](docs/roadmap.md)。
+后续按[从创世到接入的实验](docs/roadmap.md)验证自动配置和用户 AI 接入。

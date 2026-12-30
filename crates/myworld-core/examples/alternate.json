@@ -1,5 +1,8 @@
 {
-  "schema": {
+  "width": 3,
+  "height": 1,
+  "cells": [9, 4, 9],
+  "schemas": [{
     "name": "alternate",
     "version": 1,
     "fields": [
@@ -8,6 +11,40 @@
       { "name": "label", "kind": "text" },
       { "name": "score", "kind": "int" }
     ]
-  },
-  "values": { "threshold": 1, "enabled": true, "label": "波动", "score": 23 }
+  }],
+  "entities": [{
+    "position": { "x": 1, "y": 0 },
+    "components": [{
+      "name": "alternate", "version": 1,
+      "values": { "threshold": 1, "enabled": true, "label": "波动", "score": 23 }
+    }]
+  }],
+  "program": {
+    "version": 1,
+    "conflict": "cancel",
+    "rules": [
+      {
+        "id": "activate",
+        "target": { "scope": "entities", "component": "alternate", "version": 1 },
+        "when": [
+          { "field": "enabled" },
+          { "op": "eq", "args": [{ "op": "cell" }, 4] },
+          { "op": "eq", "args": [{ "op": "count4", "args": [9] }, { "field": "threshold" }] }
+        ],
+        "effects": [{ "op": "set_cell", "value": 9 }]
+      },
+      {
+        "id": "decay",
+        "target": { "scope": "cells" },
+        "when": [{ "op": "eq", "args": [{ "op": "cell" }, 9] }],
+        "effects": [{ "op": "set_cell", "value": 2 }]
+      },
+      {
+        "id": "recover",
+        "target": { "scope": "cells" },
+        "when": [{ "op": "eq", "args": [{ "op": "cell" }, 2] }],
+        "effects": [{ "op": "set_cell", "value": 4 }]
+      }
+    ]
+  }
 }

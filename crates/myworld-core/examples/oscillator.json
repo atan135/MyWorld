@@ -1,0 +1,32 @@
+{
+  "width": 3,
+  "height": 3,
+  "cells": [9, 2, 9, 4, 4, 7, 7, 7, 7],
+  "program": {
+    "version": 1,
+    "conflict": "cancel",
+    "rules": [
+      {
+        "id": "propagate",
+        "target": { "scope": "cells" },
+        "when": [
+          { "op": "eq", "args": [{ "op": "cell" }, 4] },
+          { "op": "eq", "args": [{ "op": "count4", "args": [9] }, 1] }
+        ],
+        "effects": [{ "op": "set_cell", "value": 9 }]
+      },
+      {
+        "id": "decay",
+        "target": { "scope": "cells" },
+        "when": [{ "op": "eq", "args": [{ "op": "cell" }, 9] }],
+        "effects": [{ "op": "set_cell", "value": 2 }]
+      },
+      {
+        "id": "recover",
+        "target": { "scope": "cells" },
+        "when": [{ "op": "eq", "args": [{ "op": "cell" }, 2] }],
+        "effects": [{ "op": "set_cell", "value": 4 }]
+      }
+    ]
+  }
+}

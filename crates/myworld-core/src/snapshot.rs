@@ -34,6 +34,8 @@ pub struct Snapshot {
 impl World {
     /// Stable ID order, independent of insertion order and swap-removal.
     pub fn snapshot(&self) -> Snapshot {
+        let mut tables: Vec<_> = self.tables.values().collect();
+        tables.sort_unstable_by_key(|table| &table.schema().name);
         Snapshot {
             format: FORMAT,
             tick: self.tick,
@@ -49,9 +51,8 @@ impl World {
                     position: self.position(id),
                 })
                 .collect(),
-            components: self
-                .tables
-                .values()
+            components: tables
+                .into_iter()
                 .map(|table| ComponentSnapshot {
                     schema: table.schema().clone(),
                     rows: table

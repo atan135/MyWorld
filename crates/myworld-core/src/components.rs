@@ -1,4 +1,5 @@
 use super::{EntityId, Error, Result};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -59,6 +60,16 @@ pub enum Value {
     Text(String),
 }
 
+impl Value {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Int(_) => Kind::Int,
+            Self::Bool(_) => Kind::Bool,
+            Self::Text(_) => Kind::Text,
+        }
+    }
+}
+
 pub type Record = BTreeMap<String, Value>;
 
 /// Hot reads can borrow a typed slice instead of decoding one record per entity.
@@ -86,7 +97,7 @@ impl Column {
         }
     }
 
-    fn store(&mut self, slot: usize, value: Value) {
+    pub(crate) fn store(&mut self, slot: usize, value: Value) {
         match (self, value) {
             (Self::Int(v), Value::Int(n)) => put(v, slot, n),
             (Self::Bool(v), Value::Bool(b)) => put(v, slot, b),
@@ -95,7 +106,7 @@ impl Column {
         }
     }
 
-    fn read(&self, slot: usize) -> Value {
+    pub(crate) fn read(&self, slot: usize) -> Value {
         match self {
             Self::Int(v) => Value::Int(v[slot]),
             Self::Bool(v) => Value::Bool(v[slot]),
@@ -122,7 +133,7 @@ impl Column {
 pub struct Table {
     schema: Schema,
     pub(crate) rows: Rows,
-    columns: BTreeMap<String, Column>,
+    pub(crate) columns: IndexMap<String, Column>,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -140,7 +151,7 @@ impl Table {
         {
             return Err(Error::InvalidSchema(schema.name));
         }
-        let mut columns = BTreeMap::new();
+        let mut columns = IndexMap::new();
         for field in &schema.fields {
             let column = match field.kind {
                 Kind::Int => Column::Int(Vec::new()),

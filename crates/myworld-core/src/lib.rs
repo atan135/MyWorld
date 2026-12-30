@@ -2,13 +2,15 @@
 #![forbid(unsafe_code)]
 
 mod components;
+pub mod rules;
 mod snapshot;
 
 use components::Rows;
 pub use components::{Column, Field, Kind, Record, Schema, Table, Value};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 pub use snapshot::{ComponentSnapshot, EntitySnapshot, Snapshot};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
@@ -68,7 +70,8 @@ pub struct World {
     alive: BTreeSet<EntityId>,
     located: Rows,
     positions: Vec<Position>,
-    tables: BTreeMap<String, Table>,
+    // Tables are append-only. Compiled rules can bind a stable numeric slot.
+    tables: IndexMap<String, Table>,
 }
 
 impl World {
@@ -89,7 +92,7 @@ impl World {
             alive: BTreeSet::new(),
             located: Rows::default(),
             positions: Vec::new(),
-            tables: BTreeMap::new(),
+            tables: IndexMap::new(),
         })
     }
 
