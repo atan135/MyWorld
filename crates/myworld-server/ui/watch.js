@@ -10,7 +10,7 @@ let key=location.hash.slice(1)||sessionStorage.getItem(storeKey)||"";
 if(location.hash) history.replaceState(null,"","/watch");
 const canvas=$("#grid"),ctx=canvas.getContext("2d");
 const names=["#76f1bf","#ffb367","#b49bff","#59cef9","#ff82ab","#f3da6d","#96ef79","#ff9588"];
-const colors={0:"#172e41",2:"#647ecc",4:"#318980",7:"#47536f",9:"#ffb365",13:"#b988fa",83:"#478bb1",84:"#5fffe9"};
+const colors={0:"#172e41",2:"#647ecc",4:"#318980",7:"#47536f",9:"#ffb365",13:"#b988fa",23:"#337ab6",24:"#65ebfc",25:"#385586",30:"#ab7551",31:"#f37d88",83:"#478bb1",84:"#5fffe9"};
 let data,frame,actors=[],selected,live=true,playing=false,local=false,over=null,geometry;
 let current=0,latest=0,seq=0,timer,sliderDelay;
 const label=s=>s.charAt(0).toUpperCase()+s.slice(1);
@@ -45,6 +45,7 @@ function events(){
  return data.frames.flatMap(f=>f.events.map(e=>({...e,tick:f.tick}))).reverse();
 }
 function describe(e){
+ if(e.kind==="generation")return "第 "+e.generation+" 代进入 · "+e.arrived.map(label).join("、");
  if(e.kind==="observe")return "请求局部观察";
  if(e.kind==="confirmed")return "确认收到 "+tag(e.observation)+" 的观察";
  if(e.kind==="message")return "收到 "+label(e.from)+" 的消息 · "+e.text;
@@ -66,14 +67,19 @@ function log(){
  }
  for(const e of list.slice(0,150)){
    const item=node("button",null,"event"),line=node("span");
-   item.style.setProperty("--c",hue(e.actor));line.append(node("b",label(e.actor)),document.createTextNode(describe(e)));
+   item.style.setProperty("--c",hue(e.actor));line.append(node("b",e.kind==="generation"?"换代":label(e.actor)),document.createTextNode(describe(e)));
    item.append(node("span",tag(e.tick),"mono"),line);
-   item.onclick=()=>{selected=e.actor;local=e.kind==="observe";seek(e.tick);};
+   item.onclick=()=>{selected=e.actor||e.arrived[0];local=e.kind==="observe";seek(e.tick);};
    el.append(item);
  }
  el.scrollTop=old;
 }
 function render(){
+ const roster=Object.keys(frame.positions);
+ if(actors.join(",")!==roster.join(",")){
+   actors=roster;selected=actors.includes(selected)?selected:actors[0];makeRoster();
+ }
+ $("#world").textContent=data.world+(frame.generation?"  /  第 "+frame.generation+" 代":"")+"  /  每步 "+(data.tick_ms/1000)+" 秒";
  $("#overview").classList.toggle("active",!local);
  $("#local").classList.toggle("active",local);
  $("#list").querySelectorAll("button").forEach((row,i)=>{
@@ -129,12 +135,7 @@ async function fetchData(at="latest"){
   }
   if(data && data.revision===next.revision && current===next.tick && data.world===next.world){syncTime();return;}
   data=next;current=data.tick;latest=data.now;frame=data.frames.at(-1);
-  const roster=Object.keys(frame.positions);
-  if(actors.join(",")!==roster.join(",")){
-   actors=roster;selected=actors.includes(selected)?selected:actors[0];makeRoster();
-  }
-  $("#title").textContent=(data.width===31&&data.height===19)?"潮汐群岛":(data.width===35&&data.height===23)?"创造工坊":"世界地图";
-  $("#world").textContent=data.world+"  /  每步 "+(data.tick_ms/1000)+" 秒";
+  $("#title").textContent=(data.width===31&&data.height===19)?"潮汐群岛":(data.width===35&&data.height===23)?"创造工坊":(data.width===81&&data.height===51)?"长原":"世界地图";
   render();
  }catch(err){if(seq===version){status("连接中断",false);if(!data){$("#gate").hidden=false;$("#problem").textContent="无法连接服务，请检查服务是否运行。";}}}
 }
@@ -166,10 +167,22 @@ $("#range").oninput=e=>{
  clearTimeout(timer);playing=live=false;++seq;
  clearTimeout(sliderDelay);sliderDelay=setTimeout(()=>seek(Number(e.target.value)),40);
 };
-$("#guide").onclick=()=>{
+$("#guide").onclick=async()=>{
  const files=$("#files");files.replaceChildren();
- actors.forEach(n=>{
-   const path=data.folder+ (data.folder.includes("\\")?"\\":"/")+"join-"+n+".json";
+ // Playback can stay paused across a handoff. Always distribute the live roster.
+ let invitations=data;
+ if(data.generation){
+   try{
+     const res=await fetch("/watch/frames/latest",{headers:{Authorization:"Bearer "+key},cache:"no-store"});
+     if(!res.ok)throw Error();
+     invitations=await res.json();
+   }catch{
+     files.append(node("p","无法核对当前一代的邀请，请重新连接后再试。"));
+     $("#dialog").showModal();return;
+   }
+ }
+ (invitations.active_actors||actors).forEach(n=>{
+   const path=invitations.folder+ (invitations.folder.includes("\\")?"\\":"/")+"join-"+n+".json";
    const item=node("div",null,"file");item.style.setProperty("--c",hue(n));
    const text=node("div");text.append(node("strong",label(n)),node("small",path));
    const copy=node("button","复制路径");copy.onclick=async()=>{

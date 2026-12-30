@@ -45,10 +45,16 @@ pub(crate) fn profile_for(
     }))?)
 }
 
-fn matches(state: u8) -> Value {
+pub(crate) fn matches(state: u8) -> Value {
     json!({"op":"eq","args":[{"op":"cell"},state]})
 }
-fn rule(id: &str, every: i32, conditions: Vec<Value>, value: u8, priority: i32) -> Value {
+pub(crate) fn rule(
+    id: &str,
+    every: i32,
+    conditions: Vec<Value>,
+    value: u8,
+    priority: i32,
+) -> Value {
     json!({"id":id,"every":every,"priority":priority,"target":{"scope":"cells"},"when":conditions,
         "effects":[{"op":"set_cell","value":value}]})
 }

@@ -24,6 +24,59 @@ async fn isolated_store(id: &str) -> Result<Store> {
 
 #[tokio::test]
 #[ignore = "requires MYWORLD_TEST_DATABASE_URL for an isolated test database"]
+async fn postgres_handoff_commits_the_grid_roster_and_history_together() -> Result<()> {
+    let mut store = isolated_store("lineage").await?;
+    myworld_genesis::start(&mut store, crate::lineage::sample).await?;
+    let profile = crate::lineage::profile(4)?;
+    let mut rt = Runtime::open(store, None, profile.clone(), false).await?;
+    rt.room.handle(
+        "g1-iris",
+        Command::Submit(Request {
+            id: 1,
+            at: None,
+            action: Action::Operate {
+                code: 55,
+                x: 36,
+                y: 23,
+            },
+        }),
+    )?;
+    rt.advance().await?;
+    let before = rt.room.engine.world().snapshot();
+    sqlx::query("ALTER TABLE myworld_runtime ADD CONSTRAINT hold CHECK(tick<2)")
+        .execute(rt.store.postgres_connection().unwrap())
+        .await?;
+    assert!(rt.handoff(2).await.is_err());
+    let mut rt = Runtime::open(rt.store, None, profile.clone(), false).await?;
+    assert_eq!(rt.room.engine.world().snapshot(), before);
+    assert_eq!(rt.room.state.generation, Some(1));
+    assert!(rt.watch(Some(2)).await.is_err());
+    sqlx::query("ALTER TABLE myworld_runtime DROP CONSTRAINT hold")
+        .execute(rt.store.postgres_connection().unwrap())
+        .await?;
+    assert!(rt.handoff(2).await?);
+    let mut rt = Runtime::open(rt.store, None, profile, false).await?;
+    assert_eq!(rt.room.state.generation, Some(2));
+    assert_eq!(
+        rt.room
+            .engine
+            .world()
+            .cell(myworld_core::Position { x: 36, y: 23 }),
+        Some(23)
+    );
+    assert_eq!(
+        rt.room.handle("g1-iris", Command::Inbox),
+        Err("unauthorized")
+    );
+    assert_eq!(rt.room.handle("g2-iris", Command::Inbox)?.0["last_id"], 0);
+    let history = rt.watch(None).await?;
+    assert_eq!(history["frames"][1]["generation"], 1);
+    assert_eq!(history["frames"][2]["events"][0]["generation"], 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires MYWORLD_TEST_DATABASE_URL for an isolated test database"]
 async fn relay_enrollment_and_position_memory_survive_postgres_restarts() -> Result<()> {
     let mut store = isolated_store("relay").await?;
     myworld_genesis::start(&mut store, crate::relay::sample).await?;

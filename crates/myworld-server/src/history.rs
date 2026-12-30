@@ -18,6 +18,8 @@ pub struct History {
 #[serde(deny_unknown_fields)]
 pub struct Frame {
     pub tick: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u32>,
     pub cells: Vec<u8>,
     pub positions: BTreeMap<String, Position>,
     pub views: BTreeMap<String, Value>,
@@ -42,6 +44,7 @@ impl History {
         }
         self.frames.push(Frame {
             tick,
+            generation: None,
             cells: cells.to_owned(),
             positions,
             views: BTreeMap::new(),

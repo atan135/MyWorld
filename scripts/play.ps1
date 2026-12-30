@@ -1,18 +1,29 @@
 # Windows process manager for a single local expedition.
 [CmdletBinding()]
 param(
-    [ValidateSet('Start','Status','Stop')][string]$Action = 'Start',
+    [ValidateSet('Start','Status','Stop','Next')][string]$Action = 'Start',
     [ValidatePattern('^[a-zA-Z0-9_-]{1,96}$')][string]$World = 'isles-01',
     [ValidateRange(1,8)][int]$Count = 4,
     [ValidateRange(1,65535)][int]$Port = 7878,
     [switch]$Workshop,
     [switch]$Relay,
+    [switch]$Lineage,
+    [ValidateRange(2,2147483647)][int]$Generation,
     [string]$Limits
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $mode = 'play'
-if ($Relay -and $Workshop) { throw 'Choose only one preset.' }
+if (($Relay -and $Workshop) -or ($Lineage -and ($Relay -or $Workshop))) { throw 'Choose only one preset.' }
+if ($Action -eq 'Next' -and (!$Lineage -or !$PSBoundParameters.ContainsKey('Generation'))) {
+    throw 'Use Next -Lineage -Generation N to select the next generation explicitly.'
+}
+if ($Action -ne 'Next' -and $PSBoundParameters.ContainsKey('Generation')) { throw 'Generation requires Next.' }
+if ($Lineage) {
+    $mode = 'lineage'
+    if (!$PSBoundParameters.ContainsKey('World')) { $World = 'lineage-01' }
+    if (!$PSBoundParameters.ContainsKey('Port')) { $Port = 7888 }
+}
 if ($Relay) {
     $mode = 'relay'
     if (!$PSBoundParameters.ContainsKey('World')) { $World = 'relay-01' }
@@ -37,6 +48,25 @@ if (Test-Path -LiteralPath $info) {
         $running = $candidate
     }
 }
+if ($Action -eq 'Next') {
+    if (!$running -or $record.mode -ne 'lineage') { throw 'Start the lineage world first.' }
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    try {
+        $token = [System.IO.File]::ReadAllText((Join-Path $invitations 'operator.key'))
+        $client.DefaultRequestHeaders.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$token)
+        $body = [System.Net.Http.StringContent]::new((@{generation=$Generation} | ConvertTo-Json),[System.Text.Encoding]::UTF8,'application/json')
+        $reply = $client.PostAsync("http://127.0.0.1:$([int]$record.port)/host/generation",$body).GetAwaiter().GetResult()
+        $result = $reply.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+        if (!$reply.IsSuccessStatusCode) { throw "No handoff: $($result.error)" }
+        Write-Output "Generation $($result.generation) at tick $($result.tick)"
+        foreach ($name in $result.actors) { Write-Output "$invitations\join-$name.json" }
+    } finally { $client.Dispose() }
+    return
+}
 if ($Action -eq 'Stop') {
     if ($running) {
         Stop-Process -InputObject $running
@@ -51,7 +81,7 @@ if (-not $running) {
     $launchArgs = @($mode,$World,$Count,$Port)
     $resolvedLimits = $null
     if (!$Limits -and $record.limits) { $Limits = $record.limits }
-    if (!$Limits -and ($Workshop -or $Relay)) {
+    if (!$Limits -and ($Workshop -or $Relay -or $Lineage)) {
         $Limits = Join-Path $dir 'limits.json'
         if (!(Test-Path -LiteralPath $Limits)) {
             Copy-Item -LiteralPath (Join-Path $root "crates\myworld-server\examples\$mode-limits.json") -Destination $Limits
@@ -70,7 +100,7 @@ if (-not $running) {
         $err = Join-Path $dir 'error.log'
         $running = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru -ArgumentList $launchArgs -RedirectStandardOutput $log -RedirectStandardError $err
         if ($running.HasExited) { throw (Get-Content -LiteralPath $err -Raw) }
-        $record = @{pid=$running.Id;startTicks=$running.StartTime.ToUniversalTime().Ticks.ToString();port=$Port;count=$Count;limits=$resolvedLimits}
+        $record = @{pid=$running.Id;startTicks=$running.StartTime.ToUniversalTime().Ticks.ToString();port=$Port;count=$Count;limits=$resolvedLimits;mode=$mode}
         $record | ConvertTo-Json | Set-Content -LiteralPath $info -Encoding UTF8
         $until = [DateTime]::UtcNow.AddSeconds(45)
         do {
@@ -86,4 +116,10 @@ if (-not $running) {
 Write-Output "World $World   PID $($running.Id)   Explorers $($record.count)   http://127.0.0.1:$($record.port)/v1"
 if ($record.limits) { Write-Output "Limits: $($record.limits)" }
 Write-Output "Observer: $invitations\observer.html"
-Write-Output "Private access files: $invitations\join-*.json"
+if ($record.mode -eq 'lineage') {
+    $summary = Get-Content -Raw -LiteralPath (Join-Path $homeDir "runtime-$World.json") -Encoding UTF8 | ConvertFrom-Json
+    Write-Output "Generation $($summary.state.generation)   Tick $($summary.state.tick)"
+    Write-Output "Current private access files: $invitations\join-g$($summary.state.generation)-*.json"
+} else {
+    Write-Output "Private access files: $invitations\join-*.json"
+}

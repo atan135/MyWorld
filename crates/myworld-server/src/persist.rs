@@ -57,6 +57,17 @@ impl Runtime {
         self.commit(advanced).await
     }
 
+    /// The normal tick, enrollment and generation event form one durable commit.
+    pub(crate) async fn handoff(&mut self, generation: u32) -> Result<bool> {
+        self.room.check_handoff(generation)?;
+        let advanced = self.room.step()?;
+        if advanced {
+            self.room.replace_residents(generation)?;
+        }
+        self.commit(advanced).await?;
+        Ok(advanced)
+    }
+
     pub async fn play(root: &Path, id: &str, count: usize) -> Result<Self> {
         let profile = crate::isles::profile(count)?;
         let mut store = Store::directory(root, id)?;
@@ -74,6 +85,12 @@ impl Runtime {
         let profile = crate::relay::profile(count)?;
         let mut store = Store::directory(root, id)?;
         let engine = start(&mut store, crate::relay::sample).await?.engine;
+        Self::attach(store, Some(root), profile, engine).await
+    }
+    pub async fn lineage(root: &Path, id: &str, count: usize) -> Result<Self> {
+        let profile = crate::lineage::profile(count)?;
+        let mut store = Store::directory(root, id)?;
+        let engine = start(&mut store, crate::lineage::sample).await?.engine;
         Self::attach(store, Some(root), profile, engine).await
     }
     pub fn store_id(&self) -> &str {
@@ -321,6 +338,7 @@ impl Runtime {
         Ok(
             serde_json::json!({"world":self.store_id(),"first":first,"now":now,"tick":tick,"pause":self.room.state.pause,
             "waiting_for_start":self.room.waiting(),
+            "generation":self.room.state.generation,"active_actors":self.room.actors().collect::<Vec<_>>(),
             "revision":self.room.state.revision,"width":width,"height":height,
             "tick_ms":self.room.state.profile.tick_ms,"frames":recent}),
         )

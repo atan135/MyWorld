@@ -4,6 +4,7 @@ mod access;
 mod history;
 mod isles;
 mod limits;
+mod lineage;
 mod persist;
 mod relay;
 mod room;
@@ -36,6 +37,7 @@ type Reply = (StatusCode, Json<Value>);
 enum Task {
     Actor(String, Command),
     Watch(Option<i64>),
+    Generation(u32),
 }
 struct Envelope {
     task: Task,
@@ -58,14 +60,14 @@ impl Gateway {
             .get(header::AUTHORIZATION)
             .and_then(|h| h.to_str().ok())
             .and_then(|h| h.strip_prefix("Bearer "))
-            .and_then(|token| self.access.actors.get(token))
+            .and_then(|token| self.access.actor(token))
         else {
             return error(StatusCode::UNAUTHORIZED, "unauthorized");
         };
         let Some(command) = command else {
             return error(StatusCode::BAD_REQUEST, "invalid_body");
         };
-        self.dispatch(Task::Actor(actor.clone(), command)).await
+        self.dispatch(Task::Actor(actor, command)).await
     }
     async fn dispatch(&self, task: Task) -> Reply {
         let (tx, rx) = oneshot::channel();
@@ -87,6 +89,34 @@ struct Cancel {
 #[serde(deny_unknown_fields)]
 struct Confirm {
     tick: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handoff {
+    generation: u32,
+}
+
+async fn handoff(
+    State(g): State<Gateway>,
+    headers: HeaderMap,
+    body: std::result::Result<Json<Handoff>, JsonRejection>,
+) -> Reply {
+    let Some(operator) = &g.access.operator else {
+        return error(StatusCode::NOT_FOUND, "generations_disabled");
+    };
+    if headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        != Some(operator)
+    {
+        return error(StatusCode::UNAUTHORIZED, "operator_required");
+    }
+    let Ok(Json(request)) = body else {
+        return error(StatusCode::BAD_REQUEST, "invalid_body");
+    };
+    g.dispatch(Task::Generation(request.generation)).await
 }
 
 async fn spectator(
@@ -117,6 +147,7 @@ async fn spectator(
 
 fn routes(state: Gateway) -> Router {
     Router::new()
+        .route("/host/generation", post(handoff))
         .route(
             "/watch",
             get(|| async { axum::response::Html(include_str!("../ui/index.html")) }),
@@ -193,8 +224,37 @@ fn routes(state: Gateway) -> Router {
         .with_state(state)
 }
 
-async fn dispatch(runtime: &mut Runtime, msg: Envelope) -> Result<()> {
+async fn dispatch(
+    runtime: &mut Runtime,
+    access: &access::Access,
+    msg: Envelope,
+    next: &mut Instant,
+    period: Duration,
+) -> Result<()> {
     let (actor, command) = match msg.task {
+        Task::Generation(generation) => {
+            let response = if let Err(reason) = runtime.room.check_handoff(generation) {
+                error(StatusCode::CONFLICT, reason)
+            } else {
+                // Serialize the cutover with input. No extra tick just because
+                // the operator requested it, and no gap for new outgoing plans.
+                sleep_until(*next).await;
+                let advanced = runtime.handoff(generation).await?;
+                *next = Instant::now() + period;
+                if advanced {
+                    access.refresh(runtime)?;
+                    (
+                        StatusCode::OK,
+                        Json(json!({"generation":generation,
+                        "tick":runtime.room.state.tick,"actors":runtime.room.actors().collect::<Vec<_>>()})),
+                    )
+                } else {
+                    error(StatusCode::CONFLICT, "world_paused")
+                }
+            };
+            let _ = msg.reply.send(response);
+            return Ok(());
+        }
         Task::Actor(actor, cmd) => (actor, cmd),
         Task::Watch(at) => {
             let result = match runtime.watch(at).await {
@@ -224,6 +284,7 @@ async fn dispatch(runtime: &mut Runtime, msg: Envelope) -> Result<()> {
                 "frequency" | "plan_edit_limit" | "view_limit" => StatusCode::TOO_MANY_REQUESTS,
                 "world_paused" => StatusCode::SERVICE_UNAVAILABLE,
                 "invalid_action" => StatusCode::BAD_REQUEST,
+                "unauthorized" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
             error(status, code)
@@ -233,7 +294,11 @@ async fn dispatch(runtime: &mut Runtime, msg: Envelope) -> Result<()> {
     Ok(())
 }
 
-async fn writer(mut runtime: Runtime, mut queue: mpsc::Receiver<Envelope>) -> Result<()> {
+async fn writer(
+    mut runtime: Runtime,
+    mut queue: mpsc::Receiver<Envelope>,
+    access: Arc<access::Access>,
+) -> Result<()> {
     let period = Duration::from_millis(runtime.room.state.profile.tick_ms);
     // On restart retry the blocked tick before admitting new actor commands.
     if let Some(pause) = runtime.room.state.pause
@@ -241,20 +306,14 @@ async fn writer(mut runtime: Runtime, mut queue: mpsc::Receiver<Envelope>) -> Re
     {
         runtime.advance().await?;
     }
-    // Reading the charter, inbox or spectator history must not spend play time.
-    while runtime.room.waiting() {
-        let Some(msg) = queue.recv().await else {
-            return Ok(());
-        };
-        dispatch(&mut runtime, msg).await?;
-    }
     let mut next = Instant::now() + period;
     loop {
-        if runtime.room.state.pause.is_some() {
+        if runtime.room.state.pause.is_some() || runtime.room.waiting() {
             let Some(msg) = queue.recv().await else {
                 return Ok(());
             };
-            dispatch(&mut runtime, msg).await?;
+            dispatch(&mut runtime, &access, msg, &mut next, period).await?;
+            next = Instant::now() + period;
             continue;
         }
         if Instant::now() < next {
@@ -263,7 +322,7 @@ async fn writer(mut runtime: Runtime, mut queue: mpsc::Receiver<Envelope>) -> Re
                 _ = sleep_until(next) => {}
                 msg = queue.recv() => {
                     let Some(msg) = msg else { return Ok(()) };
-                    dispatch(&mut runtime, msg).await?;
+                    dispatch(&mut runtime, &access, msg, &mut next, period).await?;
                     continue;
                 }
             }
@@ -294,7 +353,10 @@ pub async fn serve_with_limits(
     let access = Arc::new(access::prepare(&runtime, key_dir, listener.local_addr()?)?);
     let folder = access.folder.clone();
     let (queue, rx) = mpsc::channel(256);
-    let app = routes(Gateway { queue, access });
+    let app = routes(Gateway {
+        queue,
+        access: access.clone(),
+    });
     println!(
         "listening http://{} world={} tick={}",
         listener.local_addr()?,
@@ -303,7 +365,7 @@ pub async fn serve_with_limits(
     );
     println!("Observer and private invitations: {folder}");
     tokio::select! {
-        result=writer(runtime,rx)=>result,
+        result=writer(runtime,rx,access)=>result,
         result=axum::serve(listener,app)=>Ok(result?)
     }
 }

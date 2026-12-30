@@ -1,0 +1,10 @@
+{
+  "max_cells": 5000,
+  "max_entities": 128,
+  "max_work": 800000,
+  "max_writes": 16384,
+  "max_deliveries": 128,
+  "max_plan_edits": 64,
+  "max_view_cells": 4096,
+  "max_history_frames": 36001
+}

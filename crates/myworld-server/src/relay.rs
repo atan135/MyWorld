@@ -18,7 +18,11 @@ const SLOTS: &[(&str, i32, i32)] = &[
 ];
 
 pub fn profile(count: usize) -> Result<Profile> {
-    let mut p = isles::profile_for(count, 500, SLOTS)?;
+    profile_for(count, SLOTS)
+}
+
+pub(crate) fn profile_for(count: usize, slots: &[(&str, i32, i32)]) -> Result<Profile> {
+    let mut p = isles::profile_for(count, 500, slots)?;
     p.spawn_position = Some("previous".into());
     p.blocked_states.insert(13);
     p.start_on_contact = true;
@@ -34,7 +38,24 @@ pub fn profile(count: usize) -> Result<Profile> {
 }
 
 pub(crate) fn scenario(width: usize, height: usize, cells: Vec<u8>, duration: u8) -> Value {
-    let mut rules = isles::wave_rules("count8");
+    with_materials(
+        width,
+        height,
+        cells,
+        duration,
+        isles::wave_rules("count8"),
+        json!({"op":"count8","args":[9]}),
+    )
+}
+
+pub(crate) fn with_materials(
+    width: usize,
+    height: usize,
+    cells: Vec<u8>,
+    duration: u8,
+    mut rules: Vec<Value>,
+    pulses: Value,
+) -> Value {
     let residents = json!({"scope":"entities","component":"previous","version":1});
     let moved = json!({"op":"not","args":[{"op":"and","args":[
         {"op":"eq","args":[{"op":"x"},{"field":"last_x"}]},
@@ -56,7 +77,7 @@ pub(crate) fn scenario(width: usize, height: usize, cells: Vec<u8>, duration: u8
     rules.push(json!({
         "id":"respond","target":{"scope":"cells"},
         "when":[{"op":"eq","args":[{"op":"cell"},13]},
-            {"op":"lt","args":[0,{"op":"count8","args":[9]}]}],
+            {"op":"lt","args":[0,pulses]}],
         "effects":[{"op":"set_cell","value":13 + duration}]
     }));
     rules.push(json!({

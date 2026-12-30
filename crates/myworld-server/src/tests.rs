@@ -7,6 +7,7 @@ use myworld_core::{
 };
 use serde_json::{Value, json};
 
+mod lineage;
 mod passage;
 
 fn profile() -> Profile {

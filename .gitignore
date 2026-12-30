@@ -2,6 +2,7 @@
 /.myworld/
 **/world-*/actor-*.key
 **/world-*/observer.key
+**/world-*/operator.key
 **/world-*/observer.html
 **/world-*/join-*.json
 **/runtime-*.history/

@@ -4,6 +4,7 @@ use crate::limits::{Limits, Pause, Resource};
 use myworld_core::{
     EntityId, Kind, Position, Record,
     Value::Int,
+    World,
     rules::{BudgetKind, Operators, RuleEngine, RuleError},
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,8 @@ pub struct Profile {
     pub blocked_states: BTreeSet<u8>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start_on_contact: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generations: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -56,6 +59,21 @@ pub struct Operation {
 }
 
 impl Profile {
+    fn roster(&self, generation: Option<u32>) -> BTreeMap<String, Position> {
+        self.residents
+            .iter()
+            .map(|(name, &pos)| {
+                (
+                    match generation {
+                        Some(n) => format!("g{n}-{name}"),
+                        None => name.clone(),
+                    },
+                    pos,
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn validate(&self, engine: &RuleEngine) -> Result<()> {
         if !(20..=3_600_000).contains(&self.tick_ms)
             || !(1..=1024).contains(&self.horizon)
@@ -280,6 +298,8 @@ pub(crate) struct State {
     pub revision: i64,
     pub tick: i64,
     pub profile: Profile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u32>,
     residents: BTreeMap<String, Resident>,
     #[serde(default)]
     pub history: History,
@@ -309,16 +329,15 @@ pub(crate) enum Command {
 pub(crate) type Response = std::result::Result<(Value, bool), &'static str>;
 
 impl Room {
-    pub fn fresh(id: &str, engine: RuleEngine, profile: Profile) -> Result<Self> {
-        if engine.world().tick() != 0 {
-            return Err("checkpoint has no matching runtime".into());
-        }
-        profile.validate(&engine)?;
-        let mut world = engine.into_world();
+    fn enroll(
+        world: &mut World,
+        profile: &Profile,
+        generation: Option<u32>,
+    ) -> Result<BTreeMap<String, Resident>> {
         let mut residents = BTreeMap::new();
-        for (name, position) in &profile.residents {
+        for (name, position) in profile.roster(generation) {
             let entity = world.spawn()?;
-            world.set_position(entity, *position)?;
+            world.set_position(entity, position)?;
             if let Some(component) = &profile.spawn_position {
                 world.write(
                     entity,
@@ -331,7 +350,7 @@ impl Room {
                 )?;
             }
             residents.insert(
-                name.clone(),
+                name,
                 Resident {
                     entity,
                     last_id: 0,
@@ -345,6 +364,17 @@ impl Room {
                 },
             );
         }
+        Ok(residents)
+    }
+
+    pub fn fresh(id: &str, engine: RuleEngine, profile: Profile) -> Result<Self> {
+        if engine.world().tick() != 0 {
+            return Err("checkpoint has no matching runtime".into());
+        }
+        profile.validate(&engine)?;
+        let mut world = engine.into_world();
+        let generation = profile.generations.then_some(1);
+        let residents = Self::enroll(&mut world, &profile, generation)?;
         let engine = RuleEngine::resume(world, &Operators::default())?;
         let mut room = Self {
             engine,
@@ -355,6 +385,7 @@ impl Room {
                 revision: 0,
                 tick: 0,
                 profile,
+                generation,
                 residents,
                 history: History::default(),
                 pause: None,
@@ -374,7 +405,14 @@ impl Room {
             || state
                 .pause
                 .is_some_and(|p| p.limit == 0 || state.tick.checked_add(1) != Some(p.failed_tick))
-            || state.residents.keys().ne(profile.residents.keys())
+            || profile.generations != state.generation.is_some()
+            || state
+                .generation
+                .is_some_and(|n| n == 0 || i64::from(n) - 1 > state.tick)
+            || state
+                .residents
+                .keys()
+                .ne(profile.roster(state.generation).keys())
         {
             return Err("world, profile or checkpoint mismatch".into());
         }
@@ -414,6 +452,9 @@ impl Room {
             // Older checkpoints never recorded observations. Start at the restored step.
             room.record(vec![]);
         }
+        if room.state.history.current().generation != room.state.generation {
+            return Err("generation does not match history".into());
+        }
         room.state.history.validate(
             room.state.tick,
             room.engine.world().cells(),
@@ -433,6 +474,58 @@ impl Room {
         Ok(room)
     }
 
+    pub fn actors(&self) -> impl Iterator<Item = &String> {
+        self.state.residents.keys()
+    }
+
+    pub fn check_handoff(&self, generation: u32) -> std::result::Result<(), &'static str> {
+        let current = self.state.generation.ok_or("generations_disabled")?;
+        if current.checked_add(1) != Some(generation) {
+            return Err("wrong_generation");
+        }
+        if self.state.pause.is_some() {
+            return Err("world_paused");
+        }
+        if !self.contacted() {
+            return Err("generation_unused");
+        }
+        if self
+            .state
+            .residents
+            .values()
+            .any(|r| r.plans.iter().any(|p| p.status == Status::Queued))
+        {
+            return Err("pending_plans");
+        }
+        Ok(())
+    }
+
+    /// Called only on an unpublished, freshly settled frame. Old observations
+    /// and positions remain in the preceding frames, never in a new mailbox.
+    pub fn replace_residents(&mut self, generation: u32) -> Result<()> {
+        self.check_handoff(generation)?;
+        let mut world = World::restore(self.engine.world().snapshot())?;
+        for resident in self.state.residents.values() {
+            world.despawn(resident.entity)?;
+        }
+        let residents = Self::enroll(&mut world, &self.state.profile, Some(generation))?;
+        let engine = RuleEngine::resume(world, &Operators::default())?;
+        let departed = self.actors().cloned().collect::<Vec<_>>();
+        self.state.residents = residents;
+        self.state.generation = Some(generation);
+        self.engine = engine;
+        let positions = self.positions();
+        let frame = self.state.history.current();
+        frame
+            .events
+            .push(json!({"kind":"generation","generation":generation,
+            "departed":departed,"arrived":positions.keys().collect::<Vec<_>>() }));
+        frame.positions = positions;
+        frame.generation = Some(generation);
+        frame.last_view.clear();
+        Ok(())
+    }
+
     fn positions(&self) -> BTreeMap<String, Position> {
         self.state
             .residents
@@ -450,6 +543,7 @@ impl Room {
         );
         let first = self.state.history.first;
         let frame = self.state.history.current();
+        frame.generation = self.state.generation;
         for (actor, resident) in &self.state.residents {
             if let Some(tick) = resident.observed.filter(|t| *t >= first) {
                 frame
@@ -459,15 +553,16 @@ impl Room {
         }
     }
 
+    fn contacted(&self) -> bool {
+        self.state
+            .residents
+            .values()
+            .any(|r| r.observed.is_some() || r.last_id != 0)
+    }
+
     /// Observations and accepted requests are durable, including at tick zero.
     pub fn waiting(&self) -> bool {
-        self.state.profile.start_on_contact
-            && self.state.tick == 0
-            && self
-                .state
-                .residents
-                .values()
-                .all(|r| r.observed.is_none() && r.last_id == 0)
+        self.state.profile.start_on_contact && self.state.tick == 0 && !self.contacted()
     }
 
     pub fn handle(&mut self, name: &str, command: Command) -> Response {

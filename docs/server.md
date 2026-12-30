@@ -41,6 +41,7 @@ cargo run --locked -p myworld-server -- serve .myworld one crates/myworld-server
 | --- | --- |
 | `tick_ms` | 目标步长，毫秒。服务停机期间不补算 |
 | `residents` | 实体名到出生坐标的映射。首版预先登记，允许同格 |
+| `generations` | 可选，默认关闭。开启后将 `residents` 作为各代的名称和出生点模板，实际实体名带 `g1-`、`g2-` 等前缀 |
 | `start_on_contact` | 可选，默认关闭。开启后第 0 步等待首次成功观察或受理行动。等待期间公约和收件箱返回 `waiting_for_start=true`，读取两者和查看回放不会开局 |
 | `spawn_position` | 可选，填写世界中已注册的组件名。登记时用出生位置初始化该组件的两个整数字段 `last_x` 和 `last_y`，版本为 1。后续更新由自然规则定义，恢复时沿用已保存字段 |
 | `blocked_states` | 可选，列出禁止进入的目标格状态，默认空集合。只限制移动进入，不妨碍从该格离开或在范围内操作它 |
@@ -49,6 +50,12 @@ cargo run --locked -p myworld-server -- serve .myworld one crates/myworld-server
 | `horizon` | 最远可预约的未来步数 |
 | `operations` | 每项指定 `code` 和 `transitions`。每对整数代表原状态、目标状态。原状态不匹配就不产生写入 |
 | `action_conflict` | 默认 `cancel` 取消同格所有有效写入。选 `priority` 时，操作的 `priority` 较大者胜出，默认值为 0，同级按实体名升序。自然规则另按[规则语言](rule-dsl.md)裁决 |
+
+## 主持人换代
+
+启用换代的世界使用单独的本机主持凭证 `operator.key`。以该凭证作 Bearer 令牌，向 `POST /host/generation` 提交下一代的编号，例如 `{"generation":2}`。主持凭证只由主持人保管，不放进观察台或探索者邀请。推荐使用[长原主持脚本](lineage.md)，直接连接回环地址并禁用代理和重定向。
+
+只有当代已有实体成功观察或提交获受理的行动、全员没有待执行预约、世界未暂停时才允许换代。代次必须正好加一。条件不满足时返回 409。成功时，服务在下一个正常结算步完成自然演化，再移除旧实体并登记新实体。返回的 `generation`、`tick` 和 `actors` 分别表示新代次、交接步号和新名单。上一代的令牌失效，新身份不继承收件箱或行动回执。历史仍按各步当时的名单回放。
 
 ## 把一个实体交给客户端
 
