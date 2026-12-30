@@ -37,6 +37,70 @@ fn inbox(r: &mut Room, name: &str) -> Value {
     r.handle(name, Command::Inbox).unwrap().0
 }
 
+#[tokio::test]
+async fn relay_material_outlasts_its_maker_and_can_be_changed_locally() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut rt = Runtime::relay(dir.path(), "material", 2).await?;
+    let north = || Action::Move { dx: 0, dy: -1 };
+    let east = || Action::Move { dx: 1, dy: 0 };
+    let alter = |x, code| Action::Operate { code, x, y: 9 };
+    // An arbitrary arrangement with a gap. No message or shared alphabet.
+    let build = [
+        north(),
+        alter(16, 17),
+        alter(16, 63),
+        alter(17, 17),
+        alter(17, 63),
+        east(),
+        east(),
+        alter(19, 17),
+        alter(19, 63),
+        north(),
+        north(),
+        north(),
+        north(),
+    ];
+    for (id, cmd) in (1..).zip(build) {
+        rt.room.handle("aster", action(id, id as i64, cmd))?;
+        rt.advance().await?;
+    }
+    let read = |room: &mut Room| {
+        let frame = view(room, "birch");
+        assert_eq!(frame["nearby"], json!([]));
+        let cells = frame["cells"].as_array().unwrap();
+        [16, 17, 18, 19, 20].map(|x| {
+            cells
+                .iter()
+                .find(|cell| cell["x"] == x && cell["y"] == 9)
+                .and_then(|cell| cell["state"].as_u64())
+        })
+    };
+    for _ in 0..100 {
+        rt.advance().await?;
+    }
+    drop(rt);
+    let mut rt = Runtime::relay(dir.path(), "material", 2).await?;
+    let mail = inbox(&mut rt.room, "birch");
+    assert_eq!(mail["last_id"], 0);
+    assert_eq!(mail["messages"], json!([]));
+    assert_eq!(read(&mut rt.room), [None; 5]);
+    let now = rt.room.state.tick;
+    for i in 1..=7 {
+        let cmd = if i == 1 {
+            north()
+        } else {
+            Action::Move { dx: -1, dy: 0 }
+        };
+        rt.room.handle("birch", action(i, now + i as i64, cmd))?;
+        rt.advance().await?;
+    }
+    assert_eq!(read(&mut rt.room), [7, 7, 0, 7, 0].map(Some));
+    rt.room.handle("birch", action(8, now + 8, alter(19, 63)))?;
+    rt.advance().await?;
+    assert_eq!(read(&mut rt.room), [7, 7, 0, 0, 0].map(Some));
+    Ok(())
+}
+
 #[test]
 fn dense_speech_stops_before_publishing_partial_mail() -> Result<()> {
     let mut p = profile();
