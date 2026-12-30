@@ -1,6 +1,10 @@
 /target/
 /.myworld/
 **/world-*/actor-*.key
+**/world-*/observer.key
+**/world-*/observer.html
+**/world-*/join-*.json
+**/runtime-*.history/
 runtime-*.started
 runtime-*.json
 .env

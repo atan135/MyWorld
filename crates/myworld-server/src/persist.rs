@@ -1,5 +1,6 @@
 use super::{
     Result,
+    history::{BLOCK, Frame},
     room::{Profile, Room, State},
 };
 use myworld_core::{
@@ -20,6 +21,7 @@ use tempfile::NamedTempFile;
 mod tests;
 
 pub const CREATE_RUNTIME: &str = include_str!("../sql/003_runtime.sql");
+pub const CREATE_HISTORY: &str = include_str!("../sql/004_history.sql");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +37,13 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    pub async fn play(root: &Path, id: &str, count: usize) -> Result<Self> {
+        let profile = crate::isles::profile(count)?;
+        let mut store = Store::directory(root, id)?;
+        // Use the regular screening and archival path. Never draw a new layout on recovery.
+        let engine = start(&mut store, crate::isles::sample).await?.engine;
+        Self::attach(store, Some(root), profile, engine).await
+    }
     pub fn store_id(&self) -> &str {
         self.store.id()
     }
@@ -57,7 +66,6 @@ impl Runtime {
         profile: Profile,
         demo: bool,
     ) -> Result<Self> {
-        let id = store.id().to_owned();
         let engine = start(&mut store, || {
             if !demo {
                 return Err("initialize this world with myworld-genesis first".into());
@@ -68,6 +76,16 @@ impl Runtime {
         })
         .await?
         .engine;
+        Self::attach(store, root, profile, engine).await
+    }
+
+    async fn attach(
+        mut store: Store,
+        root: Option<&Path>,
+        profile: Profile,
+        engine: RuleEngine,
+    ) -> Result<Self> {
+        let id = store.id().to_owned();
         let path = root.map(|r| r.join(format!("runtime-{id}.json")));
         let (engine, saved) = if let Some(path) = &path {
             match File::open(path) {
@@ -92,6 +110,9 @@ impl Runtime {
             }
         } else {
             let conn = store.postgres_connection().unwrap();
+            sqlx::query("SELECT first_tick FROM myworld_history LIMIT 0")
+                .execute(&mut *conn)
+                .await?;
             let saved: Option<(i64, i64, Json<State>)> =
                 sqlx::query_as("SELECT tick,revision,state FROM myworld_runtime WHERE world_id=$1")
                     .bind(&id)
@@ -136,9 +157,22 @@ impl Runtime {
     }
 
     async fn persist(&mut self, step: bool, first: bool) -> Result<()> {
+        let archive = self.room.state.history.seal();
         let state = &self.room.state;
         if let Some(path) = &self.path {
             let parent = path.parent().unwrap();
+            if let Some(frames) = archive {
+                // Only the committed runtime checkpoint decides which blocks can be read.
+                // A crash before switching it leaves an unused, safely replaceable block.
+                let dir = path.with_extension("history");
+                std::fs::create_dir_all(&dir)?;
+                let mut temp = NamedTempFile::new_in(&dir)?;
+                temp.write_all(&serde_json::to_vec(&frames)?)?;
+                temp.as_file().sync_all()?;
+                temp.persist(dir.join(format!("{}.json", frames[0].tick)))?;
+                #[cfg(unix)]
+                File::open(&dir)?.sync_all()?;
+            }
             let mut temp = NamedTempFile::new_in(parent)?;
             #[derive(Serialize)]
             struct Checkpoint<'a> {
@@ -166,6 +200,14 @@ impl Runtime {
         let id = self.store.id().to_owned();
         let conn = self.store.postgres_connection().unwrap();
         let mut tx = conn.begin().await?;
+        if let Some(frames) = archive {
+            sqlx::query("INSERT INTO myworld_history(world_id,first_tick,frames) VALUES($1,$2,$3)")
+                .bind(&id)
+                .bind(frames[0].tick)
+                .bind(Json(frames))
+                .execute(&mut *tx)
+                .await?;
+        }
         if step {
             myworld_postgres::save(&mut tx, &id, self.room.engine.world()).await?;
         }
@@ -187,5 +229,67 @@ impl Runtime {
         }
         tx.commit().await?;
         Ok(())
+    }
+
+    async fn past(&mut self, first: i64) -> Result<Vec<Frame>> {
+        let frames: Vec<Frame> = if let Some(path) = &self.path {
+            let file = File::open(path.with_extension("history").join(format!("{first}.json")))?;
+            serde_json::from_reader(BufReader::new(file))?
+        } else {
+            let id = self.store.id().to_owned();
+            sqlx::query_scalar::<_, Json<Vec<Frame>>>(
+                "SELECT frames FROM myworld_history WHERE world_id=$1 AND first_tick=$2",
+            )
+            .bind(id)
+            .bind(first)
+            .fetch_one(self.store.postgres_connection().unwrap())
+            .await?
+            .0
+        };
+        if frames.len() != BLOCK
+            || frames.iter().enumerate().any(|(i, f)| {
+                f.tick != first + i as i64
+                    || f.cells.len() != self.room.engine.world().cells().len()
+            })
+        {
+            return Err("damaged history block".into());
+        }
+        Ok(frames)
+    }
+
+    /// Only this projection is returned to a spectator. Reading never drives the simulation.
+    pub(crate) async fn watch(&mut self, at: Option<i64>) -> Result<serde_json::Value> {
+        let now = self.room.state.tick;
+        let tick = at.unwrap_or(now);
+        let first = self.room.state.history.first;
+        if !(first..=now).contains(&tick) {
+            return Err("unavailable tick".into());
+        }
+        let size = BLOCK as i64;
+        let base = first + ((tick - first) / size) * size;
+        let active = self.room.state.history.frames[0].tick;
+        let previous = if base > first {
+            self.past(base - size).await?
+        } else {
+            vec![]
+        };
+        let closed;
+        let frames = if base == active {
+            &self.room.state.history.frames
+        } else {
+            closed = self.past(base).await?;
+            &closed
+        };
+        let (width, height) = self.room.engine.world().dimensions();
+        let recent = previous
+            .iter()
+            .chain(frames)
+            .filter(|f| f.tick <= tick && f.tick > tick - size)
+            .collect::<Vec<_>>();
+        Ok(
+            serde_json::json!({"world":self.store_id(),"first":first,"now":now,"tick":tick,
+            "revision":self.room.state.revision,"width":width,"height":height,
+            "tick_ms":self.room.state.profile.tick_ms,"frames":recent}),
+        )
     }
 }

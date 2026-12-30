@@ -297,3 +297,66 @@ async fn file_restart_keeps_pending_input_observation_limits_and_current_step() 
     assert!(Runtime::demo(d.path()).await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn replay_is_durable_read_only_and_records_observations_not_possible_views() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let mut server = Runtime::demo(d.path()).await?;
+    let original = view(&mut server.room, "alpha");
+    assert_eq!(
+        server.room.handle("beta", Command::Confirm(0)),
+        Err("unknown_observation")
+    );
+    server.room.handle("alpha", operate(1, 1, 2))?;
+    server.room.handle("beta", operate(1, 1, 4))?;
+    server.commit(false).await?;
+    for i in 1..=83 {
+        server.room.step()?;
+        server.commit(true).await?;
+        if i == 1 {
+            let msg = server.room.handle("alpha", Command::Confirm(0))?;
+            assert!(msg.1);
+            assert!(!server.room.handle("alpha", Command::Confirm(0))?.1);
+            server.commit(false).await?;
+        }
+    }
+    let expected = server.room.engine.world().snapshot();
+    let revision = server.room.state.revision;
+    drop(server);
+    let mut server = Runtime::demo(d.path()).await?;
+    let history = server.watch(Some(1)).await?;
+    let frames = &history["frames"];
+    assert_eq!(frames[0]["views"]["alpha"], original);
+    assert!(frames[0]["views"]["beta"].is_null());
+    assert_eq!(frames[0]["cells"][10], 4);
+    assert_eq!(frames[1]["cells"][10], 9);
+    assert_eq!(frames[1]["events"][2]["kind"], "confirmed");
+    assert_eq!(frames[1]["events"][2]["observation"], 0);
+    assert_eq!(server.watch(Some(40)).await?["frames"][0]["tick"], 1);
+    assert_eq!(server.watch(None).await?["frames"][39]["tick"], 83);
+    assert_eq!(
+        server.watch(None).await?["frames"][39]["last_view"]["alpha"],
+        json!([0, true])
+    );
+    assert!(server.watch(Some(84)).await.is_err());
+    assert!(server.watch(Some(-1)).await.is_err());
+    assert_eq!(server.room.engine.world().snapshot(), expected);
+    assert_eq!(server.room.state.revision, revision);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sampled_world_keeps_its_configuration_and_identity_on_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    assert!(Runtime::play(dir.path(), "trial", 9).await.is_err());
+    let mut r = Runtime::play(dir.path(), "trial", 4).await?;
+    let snapshot = r.room.engine.world().snapshot();
+    let early = view(&mut r.room, "atlas");
+    assert_eq!(early["cells"].as_array().unwrap().len(), 25);
+    r.commit(false).await?;
+    drop(r);
+    assert!(Runtime::play(dir.path(), "trial", 3).await.is_err());
+    let r = Runtime::play(dir.path(), "trial", 4).await?;
+    assert_eq!(r.room.engine.world().snapshot(), snapshot);
+    Ok(())
+}

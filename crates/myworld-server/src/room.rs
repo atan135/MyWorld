@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::history::History;
 use myworld_core::{
     EntityId, Position,
     rules::{Operators, RuleEngine},
@@ -151,6 +152,8 @@ struct Resident {
     entity: EntityId,
     last_id: u64,
     observed: Option<i64>,
+    #[serde(default)]
+    confirmed: Option<i64>,
     acted: Option<i64>,
     spoke: Option<i64>,
     plans: VecDeque<Plan>,
@@ -237,6 +240,8 @@ pub(crate) struct State {
     pub tick: i64,
     pub profile: Profile,
     residents: BTreeMap<String, Resident>,
+    #[serde(default)]
+    pub history: History,
 }
 
 pub(crate) struct Room {
@@ -254,6 +259,7 @@ pub(crate) enum Command {
     Inbox,
     Submit(Request),
     Cancel(u64),
+    Confirm(i64),
 }
 
 pub(crate) type Response = std::result::Result<(Value, bool), &'static str>;
@@ -275,6 +281,7 @@ impl Room {
                     entity,
                     last_id: 0,
                     observed: None,
+                    confirmed: None,
                     acted: None,
                     spoke: None,
                     plans: VecDeque::new(),
@@ -283,7 +290,7 @@ impl Room {
             );
         }
         let engine = RuleEngine::resume(world, &Operators::default())?;
-        Ok(Self {
+        let mut room = Self {
             engine,
             state: State {
                 version: 1,
@@ -292,8 +299,11 @@ impl Room {
                 tick: 0,
                 profile,
                 residents,
+                history: History::default(),
             },
-        })
+        };
+        room.record(vec![]);
+        Ok(room)
     }
 
     pub fn restore(id: &str, engine: RuleEngine, profile: &Profile, state: State) -> Result<Self> {
@@ -327,7 +337,43 @@ impl Room {
                 return Err("invalid resident or plan in checkpoint".into());
             }
         }
-        Ok(Self { engine, state })
+        let mut room = Self { engine, state };
+        if room.state.history.frames.is_empty() {
+            // Older checkpoints never recorded observations. Start at the restored step.
+            room.record(vec![]);
+        }
+        room.state.history.validate(
+            room.state.tick,
+            room.engine.world().cells(),
+            &room.positions(),
+        )?;
+        Ok(room)
+    }
+
+    fn positions(&self) -> BTreeMap<String, Position> {
+        self.state
+            .residents
+            .iter()
+            .map(|(n, r)| (n.clone(), self.engine.world().position(r.entity).unwrap()))
+            .collect()
+    }
+    fn record(&mut self, events: Vec<Value>) {
+        let positions = self.positions();
+        self.state.history.push(
+            self.state.tick,
+            self.engine.world().cells(),
+            positions,
+            events,
+        );
+        let first = self.state.history.first;
+        let frame = self.state.history.current();
+        for (actor, resident) in &self.state.residents {
+            if let Some(tick) = resident.observed.filter(|t| *t >= first) {
+                frame
+                    .last_view
+                    .insert(actor.clone(), (tick, resident.confirmed == Some(tick)));
+            }
+        }
     }
 
     pub fn handle(&mut self, name: &str, command: Command) -> Response {
@@ -350,8 +396,48 @@ impl Room {
                 json!({"tick":now,"last_id":resident.last_id,"plans":resident.plans,"messages":resident.messages}),
                 false,
             )),
-            Command::Submit(request) => resident.submit(p, now, request),
-            Command::Cancel(id) => resident.cancel(id),
+            Command::Submit(request) => {
+                let (reply, dirty) = resident.submit(p, now, request)?;
+                if dirty {
+                    self.state
+                        .history
+                        .current()
+                        .events
+                        .push(json!({"actor":name,"kind":"queued","plan":reply}));
+                }
+                Ok((reply, dirty))
+            }
+            Command::Cancel(id) => {
+                let (reply, dirty) = resident.cancel(id)?;
+                if dirty {
+                    self.state
+                        .history
+                        .current()
+                        .events
+                        .push(json!({"actor":name,"kind":"cancelled","plan":reply}));
+                }
+                Ok((reply, dirty))
+            }
+            Command::Confirm(tick) => {
+                if resident.observed != Some(tick) {
+                    return Err("unknown_observation");
+                }
+                let changed = resident.confirmed != Some(tick);
+                if changed {
+                    resident.confirmed = Some(tick);
+                    self.state
+                        .history
+                        .current()
+                        .last_view
+                        .insert(name.to_owned(), (tick, true));
+                    self.state
+                        .history
+                        .current()
+                        .events
+                        .push(json!({"actor":name,"kind":"confirmed","observation":tick}));
+                }
+                Ok((json!({"confirmed":tick}), changed))
+            }
             Command::Observe => {
                 if resident.observed.is_some_and(|t| now - t < p.observe_gap) {
                     return Err("frequency");
@@ -381,10 +467,12 @@ impl Room {
                             .then(|| json!({"actor":other,"position":at}))
                     })
                     .collect();
-                Ok((
-                    json!({"tick":now,"actor":name,"position":center,"cells":cells,"nearby":nearby}),
-                    true,
-                ))
+                let view = json!({"tick":now,"actor":name,"position":center,"cells":cells,"nearby":nearby});
+                let frame = self.state.history.current();
+                frame.last_view.insert(name.to_owned(), (now, false));
+                frame.views.insert(name.to_string(), view.clone());
+                frame.events.push(json!({"actor":name,"kind":"observe"}));
+                Ok((view, true))
             }
         }
     }
@@ -403,6 +491,7 @@ impl Room {
         let mut moves = Vec::new();
         let mut writes = BTreeMap::new();
         let mut speech = Vec::new();
+        let mut events = Vec::new();
         for (name, r) in &mut self.state.residents {
             let origin = positions[name];
             for plan in &mut r.plans {
@@ -433,15 +522,13 @@ impl Room {
                     }
                     Action::Operate { code, x, y } => {
                         let dest = Position { x: *x, y: *y };
-                        let Some(old) = world
-                            .cell(dest)
-                            .filter(|_| distance(origin, dest) <= p.reach)
-                        else {
-                            plan.status = Status::Unreachable;
-                            continue;
-                        };
                         let op = p.operations.iter().find(|o| o.code == *code).unwrap();
-                        if let Some([_, new]) = op.transitions.iter().find(|[from, _]| *from == old)
+                        if distance(origin, dest) > p.reach || world.cell(dest).is_none() {
+                            plan.status = Status::Unreachable;
+                        } else if let Some([_, new]) = op
+                            .transitions
+                            .iter()
+                            .find(|[from, _]| Some(*from) == world.cell(dest))
                         {
                             // Resident names are visited in stable order, breaking priority ties.
                             writes
@@ -460,6 +547,7 @@ impl Room {
                         }
                     }
                 }
+                events.push(json!({"actor":name,"kind":"result","plan":plan}));
             }
             if r.acted == Some(tick) || r.spoke == Some(tick) {
                 r.prune();
@@ -468,6 +556,7 @@ impl Room {
         for (from, text) in speech {
             for (name, r) in &mut self.state.residents {
                 if name != &from && distance(positions[&from], positions[name]) <= p.hearing {
+                    events.push(json!({"actor":name,"kind":"message","from":from,"text":text}));
                     if r.messages.len() >= MAIL {
                         r.messages.pop_front();
                     }
@@ -489,6 +578,7 @@ impl Room {
         }
         self.engine.step()?;
         self.state.tick = tick;
+        self.record(events);
         Ok(())
     }
 }

@@ -1,5 +1,8 @@
 //! Single-writer world runner and private entity HTTP API.
 #![forbid(unsafe_code)]
+mod access;
+mod history;
+mod isles;
 mod persist;
 mod room;
 #[cfg(test)]
@@ -11,14 +14,12 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     routing::{get, post},
 };
-pub use persist::{CREATE_RUNTIME, Runtime};
-use rand::{RngCore, rngs::OsRng};
+pub use persist::{CREATE_HISTORY, CREATE_RUNTIME, Runtime};
 use room::Command;
 pub use room::{Action, Conflict, Operation, Profile, Request};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, io::Write, path::Path, sync::Arc, time::Duration};
-use tempfile::NamedTempFile;
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, oneshot},
@@ -28,43 +29,19 @@ use tokio::{
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Reply = (StatusCode, Json<Value>);
 
+enum Task {
+    Actor(String, Command),
+    Watch(Option<i64>),
+}
 struct Envelope {
-    actor: String,
-    command: Command,
+    task: Task,
     reply: oneshot::Sender<Reply>,
 }
 
 #[derive(Clone)]
 struct Gateway {
-    keys: Arc<BTreeMap<String, String>>,
+    access: Arc<access::Access>,
     queue: mpsc::Sender<Envelope>,
-}
-
-fn credentials(runtime: &Runtime, dir: &Path) -> Result<BTreeMap<String, String>> {
-    let dir = dir.join(format!("world-{}", runtime.store_id()));
-    std::fs::create_dir_all(&dir)?;
-    let mut keys = BTreeMap::new();
-    for name in runtime.room.state.profile.residents.keys() {
-        let path = dir.join(format!("actor-{name}.key"));
-        if !path.try_exists()? {
-            let mut bytes = [0u8; 32];
-            OsRng.try_fill_bytes(&mut bytes)?;
-            let mut temp = NamedTempFile::new_in(&dir)?;
-            for byte in bytes {
-                write!(temp, "{byte:02x}")?;
-            }
-            temp.as_file().sync_all()?;
-            temp.persist_noclobber(&path)?;
-        }
-        let key = std::fs::read_to_string(path)?;
-        if key.len() != 64
-            || !key.bytes().all(|b| b.is_ascii_hexdigit())
-            || keys.insert(key, name.clone()).is_some()
-        {
-            return Err("invalid or duplicate actor token".into());
-        }
-    }
-    Ok(keys)
 }
 
 fn error(code: StatusCode, message: &str) -> Reply {
@@ -77,23 +54,18 @@ impl Gateway {
             .get(header::AUTHORIZATION)
             .and_then(|h| h.to_str().ok())
             .and_then(|h| h.strip_prefix("Bearer "))
-            .and_then(|token| self.keys.get(token))
+            .and_then(|token| self.access.actors.get(token))
         else {
             return error(StatusCode::UNAUTHORIZED, "unauthorized");
         };
         let Some(command) = command else {
             return error(StatusCode::BAD_REQUEST, "invalid_body");
         };
+        self.dispatch(Task::Actor(actor.clone(), command)).await
+    }
+    async fn dispatch(&self, task: Task) -> Reply {
         let (tx, rx) = oneshot::channel();
-        if self
-            .queue
-            .try_send(Envelope {
-                actor: actor.clone(),
-                command,
-                reply: tx,
-            })
-            .is_err()
-        {
+        if self.queue.try_send(Envelope { task, reply: tx }).is_err() {
             return error(StatusCode::SERVICE_UNAVAILABLE, "busy");
         }
         rx.await
@@ -107,8 +79,74 @@ struct Cancel {
     id: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Confirm {
+    tick: i64,
+}
+
+async fn spectator(
+    State(g): State<Gateway>,
+    axum::extract::Path(at): axum::extract::Path<String>,
+    h: HeaderMap,
+) -> Reply {
+    if h.get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        != Some(&g.access.observer)
+    {
+        return error(StatusCode::UNAUTHORIZED, "observer_required");
+    }
+    let tick = match at.as_str() {
+        "latest" => None,
+        s => match s.parse() {
+            Ok(t) => Some(t),
+            Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_tick"),
+        },
+    };
+    let (code, Json(mut body)) = g.dispatch(Task::Watch(tick)).await;
+    if code.is_success() {
+        body["folder"] = json!(g.access.folder);
+    }
+    (code, Json(body))
+}
+
 fn routes(state: Gateway) -> Router {
     Router::new()
+        .route(
+            "/watch",
+            get(|| async { axum::response::Html(include_str!("../ui/index.html")) }),
+        )
+        .route(
+            "/watch.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../ui/watch.css"),
+                )
+            }),
+        )
+        .route(
+            "/watch.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../ui/watch.js"),
+                )
+            }),
+        )
+        .route("/watch/frames/{at}", get(spectator))
+        .route(
+            "/v1/ack",
+            post(
+                |State(g): State<Gateway>,
+                 h: HeaderMap,
+                 b: std::result::Result<Json<Confirm>, JsonRejection>| async move {
+                    g.call(h, b.ok().map(|Json(r)| Command::Confirm(r.tick)))
+                        .await
+                },
+            ),
+        )
         .route(
             "/v1/charter",
             get(|State(g): State<Gateway>, h: HeaderMap| async move {
@@ -152,7 +190,18 @@ fn routes(state: Gateway) -> Router {
 }
 
 async fn dispatch(runtime: &mut Runtime, msg: Envelope) -> Result<()> {
-    let response = match runtime.room.handle(&msg.actor, msg.command) {
+    let (actor, command) = match msg.task {
+        Task::Actor(actor, cmd) => (actor, cmd),
+        Task::Watch(at) => {
+            let result = match runtime.watch(at).await {
+                Ok(data) => (StatusCode::OK, Json(data)),
+                Err(_) => error(StatusCode::NOT_FOUND, "frame_unavailable"),
+            };
+            let _ = msg.reply.send(result);
+            return Ok(());
+        }
+    };
+    let response = match runtime.room.handle(&actor, command) {
         Ok((value, dirty)) => {
             // No response escapes before the durable commit. A failed commit stops the writer.
             if dirty {
@@ -202,15 +251,17 @@ pub async fn serve(listener: TcpListener, runtime: Runtime, key_dir: &Path) -> R
     if !listener.local_addr()?.ip().is_loopback() {
         return Err("v1 requires loopback binding".into());
     }
-    let keys = Arc::new(credentials(&runtime, key_dir)?);
+    let access = Arc::new(access::prepare(&runtime, key_dir, listener.local_addr()?)?);
+    let folder = access.folder.clone();
     let (queue, rx) = mpsc::channel(256);
-    let app = routes(Gateway { queue, keys });
+    let app = routes(Gateway { queue, access });
     println!(
         "listening http://{} world={} tick={}",
         listener.local_addr()?,
         runtime.store_id(),
         runtime.room.state.tick
     );
+    println!("Observer and private invitations: {folder}");
     tokio::select! {
         result=writer(runtime,rx)=>result,
         result=axum::serve(listener,app)=>Ok(result?)

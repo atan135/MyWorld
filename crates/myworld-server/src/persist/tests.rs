@@ -11,7 +11,12 @@ async fn atomic_runtime_commit_restart_and_failed_step() -> Result<()> {
     sqlx::query("SET search_path TO pg_temp")
         .execute(&mut conn)
         .await?;
-    for ddl in [CREATE_TABLE, CREATE_GENESIS, CREATE_RUNTIME] {
+    for ddl in [
+        CREATE_TABLE,
+        CREATE_GENESIS,
+        CREATE_RUNTIME,
+        super::CREATE_HISTORY,
+    ] {
         sqlx::query(&ddl.replacen("CREATE TABLE", "CREATE TEMP TABLE", 1))
             .execute(&mut conn)
             .await?;
@@ -57,7 +62,31 @@ async fn atomic_runtime_commit_restart_and_failed_step() -> Result<()> {
         .await?
         .unwrap();
     assert_eq!(latest.snapshot(), saved);
-    let reopened = Runtime::open(runtime.store, None, profile(), false).await?;
+    let mut reopened = Runtime::open(runtime.store, None, profile(), false).await?;
     assert_eq!(reopened.room.engine.world().snapshot(), saved);
+    sqlx::query("ALTER TABLE myworld_runtime DROP CONSTRAINT pause")
+        .execute(reopened.store.postgres_connection().unwrap())
+        .await?;
+    while reopened.room.state.tick < 39 {
+        reopened.room.step()?;
+        reopened.commit(true).await?;
+    }
+    sqlx::query("ALTER TABLE myworld_runtime ADD CONSTRAINT pause CHECK(tick<40)")
+        .execute(reopened.store.postgres_connection().unwrap())
+        .await?;
+    reopened.room.step()?;
+    assert!(reopened.commit(true).await.is_err());
+    let mut server = Runtime::open(reopened.store, None, profile(), false).await?;
+    assert_eq!(server.room.state.tick, 39);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM myworld_history")
+        .fetch_one(server.store.postgres_connection().unwrap())
+        .await?;
+    assert_eq!(count, 0);
+    sqlx::query("ALTER TABLE myworld_runtime DROP CONSTRAINT pause")
+        .execute(server.store.postgres_connection().unwrap())
+        .await?;
+    server.room.step()?;
+    server.commit(true).await?;
+    assert_eq!(server.watch(Some(1)).await?["frames"][1]["cells"][9], 2);
     Ok(())
 }

@@ -66,3 +66,5 @@ PostgreSQL 测试默认跳过。Windows 上可以运行[隔离测试脚本](../s
 脚本同时运行[创世存储测试](../crates/myworld-genesis/src/store/tests.rs)。[创世程序](genesis.md)会核对第 0 步快照、最新快照中的规则原文和已采用的候选配置。
 
 另有[运行器事务测试](../crates/myworld-server/src/persist/tests.rs)，检查第 0 步登记的实体和预约、首步提交与恢复，并在更新进度时强制制造失败，确认同一步的 ECS 快照也会回滚。
+
+测试还在第 40 步的[历史归档](expedition.md)边界制造失败，检查历史段、进度和快照能一起回滚，再重试并读取较早的记录。

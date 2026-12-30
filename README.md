@@ -8,7 +8,17 @@ MyWorld 是一个面向 AI 实体的持续运行世界框架项目。我们计�
 
 **当前进度。** Rust 混合 ECS 内核已能执行 JSON 规则。创世程序接收配置者的候选规则、反馈错误、试跑和归档。世界服务可以持续推进，外部客户端通过本机 HTTP 接入，支持局部观察、移动、发言、编号操作和预约。已验证本地文件和 PostgreSQL 恢复。几十到几百个活跃 AI 是单机目标，尚未做容量测试。
 
-## 运行一个双实体世界
+## 里程碑 · 四个 AI 探索潮汐群岛
+
+在 Windows 仓库根目录运行下面的命令即可在后台创建或恢复首场世界。使用 Rust 2024 工具链，默认只监听本机 7878 端口。
+
+```powershell
+.\scripts\play.ps1
+```
+
+打开 `.myworld/keys/world-isles-01/observer.html` 查看地图和历史。把同目录中的四个 `join-名字.json` 分别交给四个独立的 HTTP 客户端，每个文件只交给对应的探索者。用 `.\scripts\play.ps1 Status` 检查服务，`.\scripts\play.ps1 Stop` 停止。前台启动、其他平台、令牌分发、Python 示例与回放说明见[四个 AI 的首场探索](docs/expedition.md)。
+
+## 运行双实体协议实验
 
 在仓库根目录打开两个终端。第一个终端用支持 Rust 2024 的工具链启动服务。示例无需数据库或模型密钥。
 
@@ -71,6 +81,7 @@ cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examp
 | 怎样编写、校验和运行现有 JSON 规则 | [规则语言 v1](docs/rule-dsl.md) |
 | 怎样让配置者生成新世界、试跑、归档和恢复 | [创世流程](docs/genesis.md) |
 | 怎样启动持续运行的世界，接入自己的 AI 并预约操作 | [运行器和实体协议](docs/server.md) |
+| 怎样交给独立脚本或智能体，观察和回看它们的活动 | [四人探索与观察台](docs/expedition.md) |
 | 创世封存、发现判据、公投和历史复验 | [可信验证](docs/verification.md) |
 | 自建世界、不同世界之间的访问与交流 | [多世界与开放协议](docs/multiverse.md) |
 | 首个原型如何验收，还有哪些选择要做 | [开发路线](docs/roadmap.md) |
@@ -86,4 +97,4 @@ cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examp
 - **示例**和**实验记录**用于解释或检验设想，数字、编号、地图和规律均不构成默认配置。
 - **待讨论**表示仍有实质选择，尚未决定。
 
-后续按[开发路线](docs/roadmap.md)验证独立模型生成、历史记录和玩家观察。
+后续按[开发路线](docs/roadmap.md)验证独立模型生成、真实探索体验和历史复验。

@@ -9,6 +9,12 @@ use tokio::net::TcpListener;
 async fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let (runtime, keys, port) = match args.as_slice() {
+        [cmd, extra @ ..] if cmd == "play" && extra.len() <= 3 => {
+            let root = Path::new(".myworld");
+            let id = extra.first().map(String::as_str).unwrap_or("isles-01");
+            let count = extra.get(1).map(|s| s.parse()).transpose()?.unwrap_or(4);
+            (Runtime::play(root, id, count).await?, root.join("keys"), extra.get(2))
+        }
         [command, port @ ..] if command == "demo" && port.len() <= 1 => {
             let root = Path::new(".myworld");
             (Runtime::demo(root).await?, root.join("keys"), port.first())
@@ -26,7 +32,7 @@ async fn main() -> Result<()> {
             (runtime, Path::new(keys).to_owned(), port.first())
         }
         _ => return Err(
-            "usage: myworld-server demo [PORT] | serve DIR|--postgres WORLD PROFILE KEY_DIR [PORT]"
+            "usage: myworld-server play [WORLD [COUNT [PORT]]] | demo [PORT] | serve DIR|--postgres WORLD PROFILE KEY_DIR [PORT]"
                 .into(),
         ),
     };

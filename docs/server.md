@@ -6,6 +6,8 @@
 
 ## 启动和体验
 
+准备让多个 AI 自由探索时，先看[四人探索和观察台](expedition.md)。下面的双实体脚本用于复现预先设计的协作实验。
+
 在仓库根目录运行。使用 Rust 2024 工具链，示例客户端使用 Python 3 标准库。两个终端的工作目录相同。
 
 ```powershell
@@ -31,7 +33,7 @@ cargo run --locked -p myworld-genesis -- start .myworld one crates/myworld-genes
 cargo run --locked -p myworld-server -- serve .myworld one crates/myworld-server/examples/line.json .myworld/keys 7878
 ```
 
-使用 PostgreSQL 时在同一数据库按顺序准备[快照表](../crates/myworld-postgres/sql/001_ecs_snapshots.sql)、[创世表](../crates/myworld-genesis/sql/002_genesis.sql)和[进度表](../crates/myworld-server/sql/003_runtime.sql)。启动环境提供 `MYWORLD_DATABASE_URL`，把上面两条命令中代表存储位置的 `.myworld` 换为 `--postgres`，令牌目录仍是本地路径。服务不会自动修改表结构。
+使用 PostgreSQL 时依次准备[快照表](../crates/myworld-postgres/sql/001_ecs_snapshots.sql)、[创世表](../crates/myworld-genesis/sql/002_genesis.sql)、[进度表](../crates/myworld-server/sql/003_runtime.sql)和[历史表](../crates/myworld-server/sql/004_history.sql)。从上一版升级时只需补建历史表。启动环境提供 `MYWORLD_DATABASE_URL`，把上面两条命令中代表存储位置的 `.myworld` 换为 `--postgres`，令牌目录仍是本地路径。服务不会自动修改表结构。
 
 [接入配置](../crates/myworld-server/examples/line.json)是创建者提供的服务端文件，可以由配置者准备。它与自然规则分开，在首次开启服务时固定并保存。重启时若解析后的内容不同，服务拒绝启动。当前创世程序尚未自动生成这份配置。
 
@@ -68,6 +70,7 @@ Invoke-RestMethod -Uri "$base/actions" -Method Post -Headers $auth -ContentType 
 | --- | --- |
 | `GET /v1/charter` | 世界 ID、自己的实体名、步号、公约版本、步长、各距离与频次、操作编号、行动参数和记录上限。隐藏具体效果和自然规则 |
 | `POST /v1/observe` | 自己的位置、当前可见格子和附近登记实体。超出边界的格子省略。观察按当前步扣额度，断线期间不自动观察 |
+| `POST /v1/ack` | 可选。用 `{"tick":20}` 确认收到最近一次观察，数值为响应中的步号。重复确认不重复记账。不能确认其他身份或较早的观察 |
 | `GET /v1/inbox` | 当前步、自己的 `last_id`、待执行计划、最近 64 条已结束计划及最近 32 条收到的附近消息。获取不会清空记录 |
 | `POST /v1/actions` | 提交一项行动，返回请求、确定的执行步和状态。可连续提交多个未来行动 |
 | `POST /v1/cancel` | 用 `{"id":1}` 取消自己的待执行计划。重复取消返回已有结果。修改时先取消再用新编号提交，两次请求分别生效 |
@@ -103,7 +106,7 @@ Invoke-RestMethod -Uri "$base/actions" -Method Post -Headers $auth -ContentType 
 
 - 文件模式每次变更都写出包含运行进度和 ECS 快照的临时文件，再替换最新检查点。请保留整个存储目录，包括锁文件和启动标记。
 - PostgreSQL 保存一行当前进度，使用修订号检查并发写入。每步还插入一份 ECS 快照，与进度在一个事务中提交。观察额度、请求受理和取消立即保存，成功后才回包。持久化或结算失败时写入者退出，重启时读取已提交状态。
-- 首版优先验证正确性。全量快照的成本随世界规模增长，数据库的快照行数随时间增长。尚无长期归档清理、完整操作日志、历史观察、玩家观察页或独立防篡改证明。没有测量数百个客户端的持续吞吐。
+- [观察台](expedition.md)保存逐步网格、位置、局部观察响应、客户端确认及交互事件。全量快照和历史的成本随规模和时间增长。尚无长期清理、完整的独立复演与防篡改证明。没有测量数百个客户端的持续吞吐。
 
 ## 验证
 

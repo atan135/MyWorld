@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+<title>MyWorld · 世界观察台</title>
+<link rel="stylesheet" href="/watch.css">
+<script defer src="/watch.js"></script>
+</head>
+<body>
+<header>
+ <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><path fill="#a5ffdc" d="M18 2 33 10 18 18 3 10z"/><path fill="#46d9b2" d="M3 14 16 21 16 34 3 27z"/><path fill="#229578" d="M20 21 33 14 33 27 20 34z"/><path fill="#102822" d="M18 7 24 10 18 13 12 10z"/></svg>MyWorld</div>
+ <span class="brandSub">世界观察台</span>
+ <div class="spacer"></div><span id="status" class="status">连接中</span>
+ <button class="primary" id="guide" disabled><i data-icon="plug"></i>接入探索者</button>
+</header>
+<main hidden>
+ <section id="playfield">
+ <div class="heading">
+    <div><div class="eyebrow" id="world"></div><h1 id="title">潮汐群岛</h1></div>
+    <div class="switch"><button class="active" id="overview">全局地图</button><button id="local">实体观察</button></div>
+ </div>
+ <div class="board">
+   <div id="mapTop"><span id="mode" class="badge">实时</span><span class="mono" id="step"></span><div class="spacer"></div><span id="coords" class="mono"></span></div>
+   <div id="stage"><canvas id="grid" aria-label="世界地图，点击格子检查坐标与状态"></canvas><div class="notice" id="nothing" hidden></div></div>
+   <div id="legend"><span>格子状态</span><div id="colors"></div><div class="spacer"></div><span id="dims" class="mono"></span></div>
+ </div>
+ <div id="timeline">
+   <button class="icon" id="prev" aria-label="前一步" title="前一步"><i data-icon="prev"></i></button>
+   <button class="round icon" id="toggle" aria-label="暂停回看" title="暂停回看"><i data-icon="pause"></i></button>
+   <button class="icon" id="next" aria-label="后一步" title="后一步"><i data-icon="next"></i></button>
+   <div id="track"><input type="range" aria-label="查看历史时间步" id="range" min="0" max="1" value="1"><div class="ends mono"><span id="begin"></span><span id="end"></span></div></div>
+   <button id="live"><i data-icon="live"></i><span>回到实时</span></button>
+ </div>
+ </section>
+ <aside>
+   <section id="actors">
+     <div class="sectionHead"><h2>探索者</h2><b id="count"></b><div class="spacer"></div><small>坐标</small></div>
+     <div id="list"></div>
+     <div id="inspect"></div>
+   </section>
+   <section id="journal">
+     <div class="sectionHead"><h2>活动记录</h2><div class="spacer"></div><select id="filter" aria-label="筛选活动"><option value="all">全部探索者</option><option value="selected">已选探索者</option></select></div>
+     <div id="events"></div>
+   </section>
+ </aside>
+</main>
+<div id="gate" class="center" hidden><form>
+ <div class="eyebrow">MYWORLD / OBSERVER</div><h1>打开观察台</h1>
+ <p>使用本机接入目录里的 observer.html，或输入 observer.key 中的只读凭证。</p>
+ <input aria-label="观察凭证" id="pass" type="password" autocomplete="off" placeholder="观察凭证" required>
+ <button class="primary">进入观察台</button><p id="problem" role="alert"></p>
+</form></div>
+<dialog id="dialog">
+ <div class="sectionHead"><h2>接入探索者</h2><div class="spacer"></div><button id="close" class="icon" aria-label="关闭"><i data-icon="close"></i></button></div>
+ <p>每个脚本只需读取自己的 JSON 文件。里面有本机 API 地址、认证头和调用格式。请单独交付文件，保管好观察凭证。</p>
+ <div id="files"></div>
+ <div class="hint">先请求 <code>GET /charter</code> 和 <code>GET /inbox</code>。通过 <code>POST /observe</code> 读取局部状态，再用 <code>POST /ack</code> 确认步号。</div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
