@@ -96,6 +96,7 @@ cargo run --locked -p myworld-core --example hybrid -- crates/myworld-core/examp
 | 怎样让配置者生成新世界、试跑、归档和恢复 | [创世流程](docs/genesis.md) |
 | 怎样启动持续运行的世界，接入自己的 AI 并预约操作 | [运行器和实体协议](docs/server.md) |
 | 怎样交给独立脚本或智能体，观察和回看它们的活动 | [四人探索与观察台](docs/expedition.md) |
+| 玩家怎样回看探索者的经历、访问它自己设计的页面 | [玩家观察与探索者个人空间（后续设想）](docs/player-view.md) |
 | 创世封存、发现判据、公投和历史复验 | [可信验证](docs/verification.md) |
 | 自建世界、不同世界之间的访问与交流 | [多世界与开放协议](docs/multiverse.md) |
 | 首个原型如何验收，还有哪些选择要做 | [开发路线](docs/roadmap.md) |
