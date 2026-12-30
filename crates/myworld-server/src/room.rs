@@ -2,7 +2,8 @@ use crate::Result;
 use crate::history::History;
 use crate::limits::{Limits, Pause, Resource};
 use myworld_core::{
-    EntityId, Position,
+    EntityId, Kind, Position, Record,
+    Value::Int,
     rules::{BudgetKind, Operators, RuleEngine, RuleError},
 };
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,13 @@ pub struct Profile {
     pub action_conflict: Conflict,
     pub residents: BTreeMap<String, Position>,
     pub operations: Vec<Operation>,
+    /// At enrollment, initialize this ECS component from the spawn coordinates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_position: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub blocked_states: BTreeSet<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_on_contact: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -70,6 +78,24 @@ impl Profile {
                 || engine.world().cell(*pos).is_none()
             {
                 return Err("invalid resident or starting position".into());
+            }
+        }
+        if let Some(name) = &self.spawn_position {
+            let schema = engine
+                .world()
+                .table(name)
+                .ok_or("missing spawn component")?
+                .schema();
+            if schema.version != 1
+                || schema.fields.len() != 2
+                || !["last_x", "last_y"].iter().all(|key| {
+                    schema
+                        .fields
+                        .iter()
+                        .any(|field| field.name == *key && field.kind == Kind::Int)
+                })
+            {
+                return Err("invalid spawn component".into());
             }
         }
         let mut ops = BTreeSet::new();
@@ -293,6 +319,17 @@ impl Room {
         for (name, position) in &profile.residents {
             let entity = world.spawn()?;
             world.set_position(entity, *position)?;
+            if let Some(component) = &profile.spawn_position {
+                world.write(
+                    entity,
+                    component,
+                    1,
+                    Record::from([
+                        ("last_x".into(), Int(position.x.into())),
+                        ("last_y".into(), Int(position.y.into())),
+                    ]),
+                )?;
+            }
             residents.insert(
                 name.clone(),
                 Resident {
@@ -345,6 +382,13 @@ impl Room {
         for r in state.residents.values() {
             if !ids.insert(r.entity)
                 || engine.world().position(r.entity).is_none()
+                || profile.spawn_position.as_ref().is_some_and(|name| {
+                    engine
+                        .world()
+                        .table(name)
+                        .and_then(|table| table.row(r.entity))
+                        .is_none()
+                })
                 || [r.observed, r.acted, r.spoke]
                     .into_iter()
                     .flatten()
@@ -413,6 +457,17 @@ impl Room {
                     .insert(actor.clone(), (tick, resident.confirmed == Some(tick)));
             }
         }
+    }
+
+    /// Observations and accepted requests are durable, including at tick zero.
+    pub fn waiting(&self) -> bool {
+        self.state.profile.start_on_contact
+            && self.state.tick == 0
+            && self
+                .state
+                .residents
+                .values()
+                .all(|r| r.observed.is_none() && r.last_id == 0)
     }
 
     pub fn handle(&mut self, name: &str, command: Command) -> Response {
@@ -595,7 +650,12 @@ impl Room {
                             x: origin.x.saturating_add(*dx),
                             y: origin.y.saturating_add(*dy),
                         };
-                        if world.cell(dest).is_some() {
+                        // All movers see the same start-of-step terrain, even when
+                        // an operation changes their destination in this step.
+                        if world
+                            .cell(dest)
+                            .is_some_and(|s| !p.blocked_states.contains(&s))
+                        {
                             moves.push((r.entity, origin, dest))
                         } else {
                             status = Status::Unreachable

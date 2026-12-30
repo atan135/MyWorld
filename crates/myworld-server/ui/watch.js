@@ -121,7 +121,7 @@ async function fetchData(at="latest"){
   sessionStorage.setItem(storeKey,key);$("#pass").value="";
   $("#gate").hidden=true;$("main").hidden=false;$("#guide").disabled=false;
   const pause=next.pause, banner=$("#pauseReason");
-  status(pause?"世界已暂停":"已连接",!pause);
+  status(pause?"世界已暂停":next.waiting_for_start?"等待探索者":"已连接",!pause);
   banner.hidden=!pause;
   if(pause){
    const names={work:"规则计算",writes:"候选写入",deliveries:"消息投递",history_frames:"历史帧数"};

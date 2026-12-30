@@ -6,7 +6,7 @@ use std::{env, path::Path};
 use tokio::net::TcpListener;
 
 const USAGE: &str = "usage: myworld-server [--limits FILE] \
-    play|workshop [WORLD [COUNT [PORT]]] | demo [PORT] | serve DIR|--postgres WORLD PROFILE KEY_DIR [PORT]";
+    play|workshop|relay [WORLD [COUNT [PORT]]] | demo [PORT] | serve DIR|--postgres WORLD PROFILE KEY_DIR [PORT]";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
@@ -21,20 +21,29 @@ async fn main() -> Result<()> {
             serde_json::from_str(include_str!("../examples/workshop-limits.json"))?,
             args.as_slice(),
         ),
+        [cmd, ..] if cmd == "relay" => (
+            serde_json::from_str(include_str!("../examples/relay-limits.json"))?,
+            args.as_slice(),
+        ),
         _ => (Limits::default(), args.as_slice()),
     };
     limits.validate()?;
-    let workshop = args.first().is_some_and(|cmd| cmd == "workshop");
+    let (default_id, default_port) = match args.first().map(String::as_str) {
+        Some("relay") => ("relay-01", 7880),
+        Some("workshop") => ("workshop-01", 7879),
+        _ => ("isles-01", 7878),
+    };
     let (runtime, keys, port) = match args {
-        [cmd, extra @ ..] if (cmd == "play" || workshop) && extra.len() <= 3 => {
+        [cmd, extra @ ..]
+            if matches!(cmd.as_str(), "play" | "workshop" | "relay") && extra.len() <= 3 =>
+        {
             let root = Path::new(".myworld");
-            let default_id = if workshop { "workshop-01" } else { "isles-01" };
             let id = extra.first().map(String::as_str).unwrap_or(default_id);
             let count = extra.get(1).map(|s| s.parse()).transpose()?.unwrap_or(4);
-            let runtime = if workshop {
-                Runtime::workshop(root, id, count).await?
-            } else {
-                Runtime::play(root, id, count).await?
+            let runtime = match cmd.as_str() {
+                "relay" => Runtime::relay(root, id, count).await?,
+                "workshop" => Runtime::workshop(root, id, count).await?,
+                _ => Runtime::play(root, id, count).await?,
             };
             (runtime, root.join("keys"), extra.get(2))
         }
@@ -59,7 +68,7 @@ async fn main() -> Result<()> {
     let port = port
         .map(|s| s.parse::<u16>())
         .transpose()?
-        .unwrap_or(if workshop { 7879 } else { 7878 });
+        .unwrap_or(default_port);
     serve_with_limits(
         TcpListener::bind(("127.0.0.1", port)).await?,
         runtime,

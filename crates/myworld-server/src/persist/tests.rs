@@ -4,9 +4,7 @@ use myworld_genesis::{CREATE_GENESIS, Store};
 use myworld_postgres::{CREATE_TABLE, load};
 use sqlx::{Connection, PgConnection};
 
-#[tokio::test]
-#[ignore = "requires MYWORLD_TEST_DATABASE_URL for an isolated test database"]
-async fn atomic_runtime_commit_restart_and_failed_step() -> Result<()> {
+async fn isolated_store(id: &str) -> Result<Store> {
     let mut conn = PgConnection::connect(&std::env::var("MYWORLD_TEST_DATABASE_URL")?).await?;
     sqlx::query("SET search_path TO pg_temp")
         .execute(&mut conn)
@@ -21,9 +19,45 @@ async fn atomic_runtime_commit_restart_and_failed_step() -> Result<()> {
             .execute(&mut conn)
             .await?;
     }
+    Store::postgres(conn, id).await
+}
+
+#[tokio::test]
+#[ignore = "requires MYWORLD_TEST_DATABASE_URL for an isolated test database"]
+async fn relay_enrollment_and_position_memory_survive_postgres_restarts() -> Result<()> {
+    let mut store = isolated_store("relay").await?;
+    myworld_genesis::start(&mut store, crate::relay::sample).await?;
+    let profile = crate::relay::profile(4)?;
+    let mut runtime = Runtime::open(store, None, profile.clone(), false).await?;
+    assert!(runtime.room.waiting());
+    runtime.room.handle(
+        "aster",
+        Command::Submit(Request {
+            id: 1,
+            at: None,
+            action: Action::Move { dx: -1, dy: 0 },
+        }),
+    )?;
+    runtime.commit(false).await?;
+    let mut runtime = Runtime::open(runtime.store, None, profile.clone(), false).await?;
+    assert!(!runtime.room.waiting());
+    let pos = myworld_core::Position { x: 15, y: 10 };
+    for state in [9, 2, 4, 4] {
+        runtime.advance().await?;
+        assert_eq!(runtime.room.engine.world().cell(pos), Some(state));
+        let snapshot = runtime.room.engine.world().snapshot();
+        runtime = Runtime::open(runtime.store, None, profile.clone(), false).await?;
+        assert_eq!(runtime.room.engine.world().snapshot(), snapshot);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires MYWORLD_TEST_DATABASE_URL for an isolated test database"]
+async fn atomic_runtime_commit_restart_and_failed_step() -> Result<()> {
     let id = "runtime";
     let profile = || serde_json::from_str(include_str!("../../examples/profile.json")).unwrap();
-    let store = Store::postgres(conn, id).await?;
+    let store = isolated_store(id).await?;
     let mut runtime = Runtime::open(store, None, profile(), true).await?;
     let request = || {
         Command::Submit(Request {

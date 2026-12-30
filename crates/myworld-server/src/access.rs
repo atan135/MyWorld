@@ -47,7 +47,7 @@ pub fn prepare(runtime: &Runtime, root: &Path, addr: std::net::SocketAddr) -> Re
         if token == observer || actors.insert(token.clone(), name.clone()).is_some() {
             return Err("duplicate actor token".into());
         }
-        let invitation = json!({
+        let mut invitation = json!({
             "version":1, "world":runtime.store_id(), "actor":name,"base_url":format!("http://{addr}/v1"),
             "headers":{"Authorization":format!("Bearer {token}"),"Content-Type":"application/json"},
             "protocol":{
@@ -61,6 +61,11 @@ pub fn prepare(runtime: &Runtime, root: &Path, addr: std::net::SocketAddr) -> Re
             "action_shapes":[{"kind":"move","dx":1,"dy":0},{"kind":"operate","code":"integer from charter.operations","x":"integer","y":"integer"},{"kind":"say","text":"..."},{"kind":"wait"}],
             "notes":["No remote proxy. Send this credential only to base_url. Never send it in chat.","Movement is one cardinal cell. Distances use Manhattan geometry. Coordinates are absolute, x grows right, y grows down.","Retry the identical request with the same id if the response is lost. HTTP 429 means wait for the appropriate tick. No submission is required to let time pass.","If paused is true or HTTP 503 returns world_paused, stop submitting requests and notify the operator. Your existing plans are retained."]
         });
+        if runtime.room.state.profile.start_on_contact {
+            invitation["notes"].as_array_mut().unwrap().push(json!(
+                "If waiting_for_start is true, the first successful POST /observe or accepted action starts the clock for everyone. GET requests do not start it. Movement can be unreachable. Check /inbox and your actual position after settlement."
+            ));
+        }
         private_file(
             &dir,
             &format!("join-{name}.json"),

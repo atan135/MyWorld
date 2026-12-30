@@ -70,6 +70,12 @@ impl Runtime {
         let engine = start(&mut store, crate::workshop::sample).await?.engine;
         Self::attach(store, Some(root), profile, engine).await
     }
+    pub async fn relay(root: &Path, id: &str, count: usize) -> Result<Self> {
+        let profile = crate::relay::profile(count)?;
+        let mut store = Store::directory(root, id)?;
+        let engine = start(&mut store, crate::relay::sample).await?.engine;
+        Self::attach(store, Some(root), profile, engine).await
+    }
     pub fn store_id(&self) -> &str {
         self.store.id()
     }
@@ -314,6 +320,7 @@ impl Runtime {
             .collect::<Vec<_>>();
         Ok(
             serde_json::json!({"world":self.store_id(),"first":first,"now":now,"tick":tick,"pause":self.room.state.pause,
+            "waiting_for_start":self.room.waiting(),
             "revision":self.room.state.revision,"width":width,"height":height,
             "tick_ms":self.room.state.profile.tick_ms,"frames":recent}),
         )

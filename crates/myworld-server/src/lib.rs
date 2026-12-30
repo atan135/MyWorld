@@ -5,6 +5,7 @@ mod history;
 mod isles;
 mod limits;
 mod persist;
+mod relay;
 mod room;
 #[cfg(test)]
 mod tests;
@@ -213,6 +214,9 @@ async fn dispatch(runtime: &mut Runtime, msg: Envelope) -> Result<()> {
             if runtime.room.state.pause.is_some() {
                 value["paused"] = json!(true);
             }
+            if runtime.room.waiting() {
+                value["waiting_for_start"] = json!(true);
+            }
             (StatusCode::OK, Json(value))
         }
         Err(code) => {
@@ -236,6 +240,13 @@ async fn writer(mut runtime: Runtime, mut queue: mpsc::Receiver<Envelope>) -> Re
         && runtime.room.limits.ceiling(pause.reason) > pause.limit
     {
         runtime.advance().await?;
+    }
+    // Reading the charter, inbox or spectator history must not spend play time.
+    while runtime.room.waiting() {
+        let Some(msg) = queue.recv().await else {
+            return Ok(());
+        };
+        dispatch(&mut runtime, msg).await?;
     }
     let mut next = Instant::now() + period;
     loop {

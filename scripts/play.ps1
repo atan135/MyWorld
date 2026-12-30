@@ -6,11 +6,18 @@ param(
     [ValidateRange(1,8)][int]$Count = 4,
     [ValidateRange(1,65535)][int]$Port = 7878,
     [switch]$Workshop,
+    [switch]$Relay,
     [string]$Limits
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $mode = 'play'
+if ($Relay -and $Workshop) { throw 'Choose only one preset.' }
+if ($Relay) {
+    $mode = 'relay'
+    if (!$PSBoundParameters.ContainsKey('World')) { $World = 'relay-01' }
+    if (!$PSBoundParameters.ContainsKey('Port')) { $Port = 7880 }
+}
 if ($Workshop) {
     $mode = 'workshop'
     if (!$PSBoundParameters.ContainsKey('World')) { $World = 'workshop-01' }
@@ -44,10 +51,10 @@ if (-not $running) {
     $launchArgs = @($mode,$World,$Count,$Port)
     $resolvedLimits = $null
     if (!$Limits -and $record.limits) { $Limits = $record.limits }
-    if (!$Limits -and $Workshop) {
+    if (!$Limits -and ($Workshop -or $Relay)) {
         $Limits = Join-Path $dir 'limits.json'
         if (!(Test-Path -LiteralPath $Limits)) {
-            Copy-Item -LiteralPath (Join-Path $root 'crates\myworld-server\examples\workshop-limits.json') -Destination $Limits
+            Copy-Item -LiteralPath (Join-Path $root "crates\myworld-server\examples\$mode-limits.json") -Destination $Limits
         }
     }
     if ($Limits) {
