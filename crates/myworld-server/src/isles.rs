@@ -18,6 +18,14 @@ pub fn profile(count: usize) -> Result<Profile> {
         ("vega", 24, 4),
         ("sol", 6, 14),
     ];
+    profile_for(count, 3000, &slots)
+}
+
+pub(crate) fn profile_for(
+    count: usize,
+    tick_ms: u64,
+    slots: &[(&str, i32, i32)],
+) -> Result<Profile> {
     if !(1..=slots.len()).contains(&count) {
         return Err("choose 1 to 8 explorers".into());
     }
@@ -26,7 +34,7 @@ pub fn profile(count: usize) -> Result<Profile> {
         residents.insert(name.to_string(), json!({"x":x,"y":y}));
     }
     Ok(serde_json::from_value(json!({
-        "tick_ms":3000,"view":3,"hearing":10,"reach":1,"observe_gap":1,
+        "tick_ms":tick_ms,"view":3,"hearing":10,"reach":1,"observe_gap":1,
         "action_gap":1,"speech_gap":2,"horizon":240,"residents":residents,
         "operations":[
             {"code":17,"transitions":[[0,4],[4,0],[7,4]]},
@@ -43,6 +51,23 @@ fn matches(state: u8) -> Value {
 fn rule(id: &str, every: i32, conditions: Vec<Value>, value: u8, priority: i32) -> Value {
     json!({"id":id,"every":every,"priority":priority,"target":{"scope":"cells"},"when":conditions,
         "effects":[{"op":"set_cell","value":value}]})
+}
+
+pub(crate) fn wave_rules(count: &str) -> Vec<Value> {
+    vec![
+        rule(
+            "cascade",
+            1,
+            vec![
+                matches(4),
+                json!({"op":"eq","args":[{"op":count,"args":[9]},1]}),
+            ],
+            9,
+            1,
+        ),
+        rule("cool", 1, vec![matches(9)], 2, 0),
+        rule("rest", 1, vec![matches(2)], 4, 0),
+    ]
 }
 
 /// The model adapter is optional. This preset can run locally without a model key.
@@ -72,20 +97,7 @@ pub fn sample() -> Result<(Policy, Provider)> {
         }
     }
     let count = *["count4", "count8"].choose(&mut rng).unwrap();
-    let mut rules = vec![
-        rule(
-            "cascade",
-            1,
-            vec![
-                matches(4),
-                json!({"op":"eq","args":[{"op":count,"args":[9]},1]}),
-            ],
-            9,
-            1,
-        ),
-        rule("cool", 1, vec![matches(9)], 2, 0),
-        rule("rest", 1, vec![matches(2)], 4, 0),
-    ];
+    let mut rules = wave_rules(count);
     // Two rhythms keep distant regions active even when nobody is connected.
     for (i, (low, period)) in [(true, rng.gen_range(6..10)), (false, rng.gen_range(10..14))]
         .into_iter()

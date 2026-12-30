@@ -43,8 +43,23 @@ async fn atomic_runtime_commit_restart_and_failed_step() -> Result<()> {
         runtime.room.handle("alpha", request())?.0["status"],
         "queued"
     );
-    runtime.room.step()?;
-    runtime.commit(true).await?;
+    runtime.room.limits.max_work = 1;
+    runtime.advance().await?;
+    assert_eq!(runtime.room.state.tick, 0);
+    assert_eq!(runtime.watch(None).await?["pause"]["reason"], "work");
+    assert_eq!(runtime.room.engine.world().cells()[9], 4);
+    let mut runtime = Runtime::open(runtime.store, None, profile(), false).await?;
+    assert_eq!(runtime.watch(None).await?["pause"]["failed_tick"], 1);
+    assert_eq!(
+        runtime.room.handle("alpha", Command::Inbox)?.0["plans"][0]["status"],
+        "queued"
+    );
+    runtime.advance().await?;
+    assert!(runtime.room.state.pause.is_none());
+    assert_eq!(
+        runtime.room.handle("alpha", request())?.0["status"],
+        "settled"
+    );
     let saved = runtime.room.engine.world().snapshot();
     assert_eq!(saved.cells[9], 2);
     let mut runtime = Runtime::open(runtime.store, None, profile(), false).await?;

@@ -120,14 +120,20 @@ async function fetchData(at="latest"){
   const next=await res.json();if(seq!==version)return;
   sessionStorage.setItem(storeKey,key);$("#pass").value="";
   $("#gate").hidden=true;$("main").hidden=false;$("#guide").disabled=false;
-  status("已连接",true);
+  const pause=next.pause, banner=$("#pauseReason");
+  status(pause?"世界已暂停":"已连接",!pause);
+  banner.hidden=!pause;
+  if(pause){
+   const names={work:"规则计算",writes:"候选写入",deliveries:"消息投递",history_frames:"历史帧数"};
+   banner.textContent="世界停在第 "+next.now+" 步。第 "+pause.failed_tick+" 步超出"+(names[pause.reason]||"资源")+"上限（"+pause.limit+"）。预约已保留，可继续回看。提高对应上限后重启服务即可重试。";
+  }
   if(data && data.revision===next.revision && current===next.tick && data.world===next.world){syncTime();return;}
   data=next;current=data.tick;latest=data.now;frame=data.frames.at(-1);
   const roster=Object.keys(frame.positions);
   if(actors.join(",")!==roster.join(",")){
    actors=roster;selected=actors.includes(selected)?selected:actors[0];makeRoster();
   }
-  $("#title").textContent=(data.width===31&&data.height===19)?"潮汐群岛":"世界地图";
+  $("#title").textContent=(data.width===31&&data.height===19)?"潮汐群岛":(data.width===35&&data.height===23)?"创造工坊":"世界地图";
   $("#world").textContent=data.world+"  /  每步 "+(data.tick_ms/1000)+" 秒";
   render();
  }catch(err){if(seq===version){status("连接中断",false);if(!data){$("#gate").hidden=false;$("#problem").textContent="无法连接服务，请检查服务是否运行。";}}}

@@ -7,7 +7,7 @@ mod scenario;
 use super::{Column, EntityId, Field, Kind, Position, Record, Schema, Value, World};
 use compile::Program;
 pub use operators::{Context, Evaluate, Operators};
-pub use run::StepReport;
+pub use run::{BudgetKind, StepBudget, StepReport};
 use std::collections::BTreeMap;
 
 const BOOK: &str = "myworld.program";
@@ -22,6 +22,8 @@ pub enum RuleError {
     Invalid { path: String, reason: String },
     #[error("invalid rule storage: {0}")]
     Storage(&'static str),
+    #[error("tick {tick}: {kind} budget exceeded")]
+    Budget { tick: i64, kind: BudgetKind },
     #[error("tick {tick}, rule {rule}, position {position:?}: {reason}")]
     Execution {
         tick: i64,

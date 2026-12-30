@@ -1,19 +1,42 @@
 #![forbid(unsafe_code)]
 
-use myworld_server::{Result, Runtime, serve};
+use myworld_server::{Limits, Result, Runtime, serve_with_limits};
 use sqlx::{Connection, PgConnection};
 use std::{env, path::Path};
 use tokio::net::TcpListener;
 
+const USAGE: &str = "usage: myworld-server [--limits FILE] \
+    play|workshop [WORLD [COUNT [PORT]]] | demo [PORT] | serve DIR|--postgres WORLD PROFILE KEY_DIR [PORT]";
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    let (runtime, keys, port) = match args.as_slice() {
-        [cmd, extra @ ..] if cmd == "play" && extra.len() <= 3 => {
+    let (limits, args) = match args.as_slice() {
+        [flag, file, rest @ ..] if flag == "--limits" => {
+            let source = std::fs::read_to_string(file)?;
+            let limits = serde_json::from_str(source.trim_start_matches('\u{feff}'))?;
+            (limits, rest)
+        }
+        [cmd, ..] if cmd == "workshop" => (
+            serde_json::from_str(include_str!("../examples/workshop-limits.json"))?,
+            args.as_slice(),
+        ),
+        _ => (Limits::default(), args.as_slice()),
+    };
+    limits.validate()?;
+    let workshop = args.first().is_some_and(|cmd| cmd == "workshop");
+    let (runtime, keys, port) = match args {
+        [cmd, extra @ ..] if (cmd == "play" || workshop) && extra.len() <= 3 => {
             let root = Path::new(".myworld");
-            let id = extra.first().map(String::as_str).unwrap_or("isles-01");
+            let default_id = if workshop { "workshop-01" } else { "isles-01" };
+            let id = extra.first().map(String::as_str).unwrap_or(default_id);
             let count = extra.get(1).map(|s| s.parse()).transpose()?.unwrap_or(4);
-            (Runtime::play(root, id, count).await?, root.join("keys"), extra.get(2))
+            let runtime = if workshop {
+                Runtime::workshop(root, id, count).await?
+            } else {
+                Runtime::play(root, id, count).await?
+            };
+            (runtime, root.join("keys"), extra.get(2))
         }
         [command, port @ ..] if command == "demo" && port.len() <= 1 => {
             let root = Path::new(".myworld");
@@ -31,16 +54,17 @@ async fn main() -> Result<()> {
             };
             (runtime, Path::new(keys).to_owned(), port.first())
         }
-        _ => return Err(
-            "usage: myworld-server play [WORLD [COUNT [PORT]]] | demo [PORT] | serve DIR|--postgres WORLD PROFILE KEY_DIR [PORT]"
-                .into(),
-        ),
+        _ => return Err(USAGE.into()),
     };
-    let port = port.map(|s| s.parse::<u16>()).transpose()?.unwrap_or(7878);
-    serve(
+    let port = port
+        .map(|s| s.parse::<u16>())
+        .transpose()?
+        .unwrap_or(if workshop { 7879 } else { 7878 });
+    serve_with_limits(
         TcpListener::bind(("127.0.0.1", port)).await?,
         runtime,
         &keys,
+        limits,
     )
     .await
 }

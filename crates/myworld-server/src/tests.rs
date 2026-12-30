@@ -1,4 +1,6 @@
-use super::{Action, Command, Profile, Request, Result, Runtime, room::Room};
+use super::{
+    Action, Command, Limits, Profile, Request, Result, Runtime, limits::Resource, room::Room,
+};
 use myworld_core::{
     Position,
     rules::{Operators, RuleEngine},
@@ -31,6 +33,264 @@ fn view(r: &mut Room, name: &str) -> Value {
 }
 fn inbox(r: &mut Room, name: &str) -> Value {
     r.handle(name, Command::Inbox).unwrap().0
+}
+
+#[test]
+fn dense_speech_stops_before_publishing_partial_mail() -> Result<()> {
+    let mut p = profile();
+    p.residents = (0..300)
+        .map(|i| (format!("r{i}"), Position { x: 2, y: 1 }))
+        .collect();
+    let engine = RuleEngine::from_json(
+        include_str!("../examples/scenario.json"),
+        &Operators::default(),
+    )?;
+    let mut r = Room::fresh("crowd", engine, p)?;
+    for i in 0..300 {
+        r.handle(
+            &format!("r{i}"),
+            action(
+                1,
+                1,
+                Action::Say {
+                    text: "x".repeat(512),
+                },
+            ),
+        )?;
+    }
+    let before = json!(r.state);
+    assert!(!r.step()?);
+    assert_eq!(r.state.pause.take().unwrap().reason, Resource::Deliveries);
+    assert_eq!(json!(r.state), before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn workshop_device_runs_unattended_across_restart_and_can_be_stopped() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let limits: Limits = serde_json::from_str(include_str!("../examples/workshop-limits.json"))?;
+    let mut rt = Runtime::workshop(dir.path(), "bench", 4).await?;
+    rt.apply_limits(limits)?;
+    assert!(rt.room.engine.world().cells().iter().all(|&v| v == 0));
+    assert_eq!(rt.room.state.profile.tick_ms, 500);
+
+    // Use only ordinary client actions. The device is a test fixture, not a world rule.
+    let mut build = Vec::new();
+    for y in 6..=10 {
+        build.push(Action::Operate { code: 17, x: 12, y });
+        build.push(Action::Move { dx: 0, dy: 1 });
+    }
+    for (code, x, y) in [
+        (17, 13, 11),
+        (17, 12, 12),
+        (17, 11, 11),
+        (42, 12, 10),
+        (63, 11, 11),
+        (17, 11, 11),
+    ] {
+        build.push(Action::Operate { code, x, y });
+    }
+    for (i, cmd) in build.into_iter().enumerate() {
+        rt.room
+            .handle("atlas", action(i as u64 + 1, i as i64 + 1, cmd))?;
+    }
+    rt.commit(false).await?;
+    drop(rt);
+    assert!(Runtime::play(dir.path(), "bench", 4).await.is_err());
+    let mut rt = Runtime::workshop(dir.path(), "bench", 4).await?;
+    rt.apply_limits(limits)?;
+    let output = Position { x: 12, y: 6 };
+    let mut pulses = Vec::new();
+    for tick in 1..=96 {
+        if tick == 58 {
+            drop(rt);
+            rt = Runtime::workshop(dir.path(), "bench", 4).await?;
+            rt.apply_limits(limits)?;
+        }
+        rt.advance().await?;
+        assert_eq!(rt.room.state.tick, tick);
+        if tick == 16 {
+            let receipt = inbox(&mut rt.room, "atlas");
+            let plans = receipt["plans"].as_array().unwrap();
+            assert_eq!(plans.len(), 16);
+            assert!(plans.iter().all(|p| p["status"] == "settled"));
+        }
+        if tick > 16 {
+            let w = rt.room.engine.world();
+            assert_eq!(w.cells().iter().filter(|&&v| v != 0).count(), 8);
+            assert!(!w.cells().contains(&13));
+            if w.cell(output) == Some(9) {
+                pulses.push(tick);
+            }
+        }
+    }
+    assert_eq!(pulses, (17..=96).step_by(4).collect::<Vec<_>>());
+    rt.room.handle(
+        "atlas",
+        action(
+            17,
+            97,
+            Action::Operate {
+                code: 63,
+                x: 11,
+                y: 11,
+            },
+        ),
+    )?;
+    for _ in 0..16 {
+        rt.advance().await?;
+        if rt.room.state.tick >= 105 {
+            assert_eq!(rt.room.engine.world().cell(output), Some(4));
+            assert!(
+                rt.room
+                    .engine
+                    .world()
+                    .cells()
+                    .iter()
+                    .all(|v| !matches!(v, 2 | 9))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn budget_failure_undoes_moves_writes_receipts_and_mail() -> Result<()> {
+    for reason in [Resource::Work, Resource::Writes, Resource::Deliveries] {
+        let mut r = room();
+        r.handle("alpha", operate(1, 1, 2))?;
+        r.handle("beta", action(1, 1, Action::Move { dx: 1, dy: 0 }))?;
+        for n in ["alpha", "beta"] {
+            r.handle(n, action(2, 1, Action::Say { text: n.into() }))?;
+        }
+        match reason {
+            Resource::Deliveries => r.limits.max_deliveries = 1,
+            Resource::Work => r.limits.max_work = 1,
+            Resource::Writes => r.limits.max_writes = 1,
+            _ => unreachable!(),
+        }
+        let ecs = r.engine.world().snapshot();
+        let mut expected = json!(r.state);
+        assert!(!r.step()?);
+        assert_eq!(r.state.pause.unwrap().reason, reason);
+        assert_eq!(r.engine.world().snapshot(), ecs);
+        expected["pause"] = json!(r.state.pause);
+        assert_eq!(json!(r.state), expected);
+        for command in [
+            Command::Observe,
+            Command::Cancel(1),
+            Command::Confirm(0),
+            operate(3, 3, 2),
+        ] {
+            assert_eq!(r.handle("alpha", command), Err("world_paused"));
+        }
+        assert_eq!(inbox(&mut r, "beta")["plans"][0]["status"], "queued");
+        r.limits = Limits::default();
+        assert!(r.step()?);
+        assert!(r.state.pause.is_none());
+        assert_eq!(r.state.history.frames[1].positions["beta"].x, 5);
+        assert_eq!(r.engine.world().cells()[9], 2);
+        assert!(r.step()?);
+        for n in ["alpha", "beta"] {
+            let receipt = inbox(&mut r, n);
+            assert_eq!(receipt["messages"].as_array().unwrap().len(), 1);
+            assert_eq!(receipt["messages"][0]["tick"], 1);
+            assert_eq!(receipt["plans"][0]["status"], "settled");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn request_caps_survive_restarts_and_retries_without_spending_an_id() -> Result<()> {
+    assert!(serde_json::from_str::<Limits>(r#"{"max_wrotes":1}"#).is_err());
+    assert!(
+        Limits {
+            max_work: 0,
+            ..Limits::default()
+        }
+        .validate()
+        .is_err()
+    );
+    let dir = tempfile::tempdir()?;
+    let mut rt = Runtime::demo(dir.path()).await?;
+    assert!(
+        rt.apply_limits(Limits {
+            max_cells: 1,
+            ..Limits::default()
+        })
+        .is_err()
+    );
+    assert!(
+        rt.apply_limits(Limits {
+            max_entities: 1,
+            ..Limits::default()
+        })
+        .is_err()
+    );
+    let limits = Limits {
+        max_view_cells: 5,
+        max_plan_edits: 2,
+        ..Limits::default()
+    };
+    rt.apply_limits(limits)?;
+    view(&mut rt.room, "alpha");
+    rt.room.handle("alpha", operate(1, 1, 2))?;
+    rt.room.handle("alpha", Command::Cancel(1))?;
+    rt.commit(false).await?;
+    drop(rt);
+    let mut rt = Runtime::demo(dir.path()).await?;
+    rt.apply_limits(limits)?;
+    let r = &mut rt.room;
+    let before = json!(r.state);
+    assert_eq!(r.handle("beta", Command::Observe), Err("view_limit"));
+    assert!(!r.handle("alpha", Command::Cancel(1))?.1);
+    assert!(!r.handle("alpha", operate(1, 1, 2))?.1);
+    assert_eq!(r.handle("alpha", operate(2, 1, 2)), Err("plan_edit_limit"));
+    assert_eq!(json!(r.state), before);
+    assert!(r.step()?);
+    view(r, "beta");
+    r.handle("alpha", operate(2, 2, 2))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn frame_limit_keeps_a_complete_archive_across_a_paused_rotation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut rt = Runtime::demo(dir.path()).await?;
+    rt.apply_limits(Limits {
+        max_history_frames: Some(40),
+        ..Limits::default()
+    })?;
+    for _ in 0..39 {
+        rt.advance().await?;
+    }
+    let original = view(&mut rt.room, "alpha");
+    rt.room.handle("alpha", operate(1, 40, 2))?;
+    rt.commit(false).await?;
+    rt.advance().await?;
+    assert_eq!(rt.room.state.tick, 39);
+    assert_eq!(rt.room.state.pause.unwrap().reason, Resource::HistoryFrames);
+    assert!(rt.watch(Some(40)).await.is_err());
+    assert!(!dir.path().join("runtime-demo.history/0.json").exists());
+    drop(rt);
+    let mut rt = Runtime::demo(dir.path()).await?;
+    assert_eq!(rt.watch(None).await?["pause"]["failed_tick"], 40);
+    assert_eq!(inbox(&mut rt.room, "alpha")["plans"][0]["status"], "queued");
+    rt.advance().await?;
+    assert!(rt.room.state.pause.is_none());
+    drop(rt);
+    let mut rt = Runtime::demo(dir.path()).await?;
+    assert_eq!(rt.room.state.tick, 40);
+    assert_eq!(
+        rt.watch(Some(39)).await?["frames"][39]["views"]["alpha"],
+        original
+    );
+    assert_eq!(
+        inbox(&mut rt.room, "alpha")["plans"][0]["status"],
+        "settled"
+    );
+    Ok(())
 }
 
 #[test]

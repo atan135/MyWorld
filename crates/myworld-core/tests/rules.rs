@@ -1,6 +1,6 @@
 use myworld_core::{
     Kind, Position, Value, World,
-    rules::{Operators, RuleEngine, RuleError},
+    rules::{BudgetKind, Operators, RuleEngine, RuleError, StepBudget},
 };
 use serde_json::{Value as Json, json};
 
@@ -40,6 +40,25 @@ fn delta(n: i64) -> Json {
 fn score(engine: &RuleEngine) -> Value {
     let table = engine.world().table("alternate").unwrap();
     table.row(table.entities()[0]).unwrap()["score"].clone()
+}
+
+#[test]
+fn per_step_quotas_roll_back_the_entire_batch_and_can_be_raised() {
+    let mut doc = flat(json!([rule("paint", json!([set(42)]))]));
+    doc["width"] = json!(2);
+    doc["cells"] = json!([0, 0]);
+    let mut e = engine(doc);
+    let before = e.world().snapshot();
+    for (work, writes, expected) in [(3, 2, BudgetKind::Work), (4, 1, BudgetKind::Writes)] {
+        assert!(matches!(e.step_with_budget(StepBudget{work,writes}),
+            Err(RuleError::Budget { tick:1,kind }) if kind==expected));
+        assert_eq!(e.world().snapshot(), before);
+    }
+    let report = e
+        .step_with_budget(StepBudget { work: 4, writes: 2 })
+        .unwrap();
+    assert_eq!((report.tick, report.accepted), (1, 2));
+    assert_eq!(e.world().cells(), [42, 42]);
 }
 
 #[test]

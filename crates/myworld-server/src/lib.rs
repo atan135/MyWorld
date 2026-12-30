@@ -3,10 +3,12 @@
 mod access;
 mod history;
 mod isles;
+mod limits;
 mod persist;
 mod room;
 #[cfg(test)]
 mod tests;
+mod workshop;
 
 use axum::{
     Json, Router,
@@ -14,6 +16,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     routing::{get, post},
 };
+pub use limits::Limits;
 pub use persist::{CREATE_HISTORY, CREATE_RUNTIME, Runtime};
 use room::Command;
 pub use room::{Action, Conflict, Operation, Profile, Request};
@@ -202,16 +205,20 @@ async fn dispatch(runtime: &mut Runtime, msg: Envelope) -> Result<()> {
         }
     };
     let response = match runtime.room.handle(&actor, command) {
-        Ok((value, dirty)) => {
+        Ok((mut value, dirty)) => {
             // No response escapes before the durable commit. A failed commit stops the writer.
             if dirty {
                 runtime.commit(false).await?;
+            }
+            if runtime.room.state.pause.is_some() {
+                value["paused"] = json!(true);
             }
             (StatusCode::OK, Json(value))
         }
         Err(code) => {
             let status = match code {
-                "frequency" => StatusCode::TOO_MANY_REQUESTS,
+                "frequency" | "plan_edit_limit" | "view_limit" => StatusCode::TOO_MANY_REQUESTS,
+                "world_paused" => StatusCode::SERVICE_UNAVAILABLE,
                 "invalid_action" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::CONFLICT,
             };
@@ -224,8 +231,21 @@ async fn dispatch(runtime: &mut Runtime, msg: Envelope) -> Result<()> {
 
 async fn writer(mut runtime: Runtime, mut queue: mpsc::Receiver<Envelope>) -> Result<()> {
     let period = Duration::from_millis(runtime.room.state.profile.tick_ms);
+    // On restart retry the blocked tick before admitting new actor commands.
+    if let Some(pause) = runtime.room.state.pause
+        && runtime.room.limits.ceiling(pause.reason) > pause.limit
+    {
+        runtime.advance().await?;
+    }
     let mut next = Instant::now() + period;
     loop {
+        if runtime.room.state.pause.is_some() {
+            let Some(msg) = queue.recv().await else {
+                return Ok(());
+            };
+            dispatch(&mut runtime, msg).await?;
+            continue;
+        }
         if Instant::now() < next {
             tokio::select! {
                 biased;
@@ -237,8 +257,7 @@ async fn writer(mut runtime: Runtime, mut queue: mpsc::Receiver<Envelope>) -> Re
                 }
             }
         }
-        runtime.room.step()?;
-        runtime.commit(true).await?;
+        runtime.advance().await?;
         next += period;
         // Skip wall-time deadlines missed during a slow commit.
         if next <= Instant::now() {
@@ -248,9 +267,19 @@ async fn writer(mut runtime: Runtime, mut queue: mpsc::Receiver<Envelope>) -> Re
 }
 
 pub async fn serve(listener: TcpListener, runtime: Runtime, key_dir: &Path) -> Result<()> {
+    serve_with_limits(listener, runtime, key_dir, Limits::default()).await
+}
+
+pub async fn serve_with_limits(
+    listener: TcpListener,
+    mut runtime: Runtime,
+    key_dir: &Path,
+    limits: Limits,
+) -> Result<()> {
     if !listener.local_addr()?.ip().is_loopback() {
         return Err("v1 requires loopback binding".into());
     }
+    runtime.apply_limits(limits)?;
     let access = Arc::new(access::prepare(&runtime, key_dir, listener.local_addr()?)?);
     let folder = access.folder.clone();
     let (queue, rx) = mpsc::channel(256);

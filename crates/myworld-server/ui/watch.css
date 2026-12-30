@@ -20,6 +20,7 @@ header{height:72px;padding:0 clamp(20px,3.1vw,64px);border-bottom:1px solid var(
 .status{gap:9px;color:var(--muted);font-size:13px}
 .status:before,.badge:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .status.ok:before{color:var(--mint);box-shadow:0 0 11px #49ffc1a6}
+#pauseReason{background:#322619;border:1px solid #805828;color:#ffdaa4;border-radius:10px;padding:10px 14px}
 main{max-width:2000px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr) clamp(318px,24vw,420px);gap:22px;padding:24px clamp(20px,3.1vw,64px) 28px;height:calc(100dvh - 72px);min-height:676px}
 #playfield,aside,#journal,#actors,.board{display:flex;flex-direction:column;min-height:0;min-width:0}
 #playfield,aside{gap:16px}

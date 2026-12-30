@@ -7,6 +7,30 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+/// Deterministic host quotas for one natural evolution phase.
+#[derive(Debug, Clone, Copy)]
+pub struct StepBudget {
+    pub work: usize,
+    pub writes: usize,
+}
+
+impl Default for StepBudget {
+    fn default() -> Self {
+        Self {
+            work: 8_000_000,
+            writes: 100_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BudgetKind {
+    #[error("step work")]
+    Work,
+    #[error("step write")]
+    Writes,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepReport {
     pub tick: i64,
@@ -47,16 +71,22 @@ struct Pending {
 struct Vm {
     stack: Vec<Value>,
     remaining: usize,
+    writes: usize,
 }
 
-type Evaluation<T> = Result<T, &'static str>;
+enum Failure {
+    Budget(BudgetKind),
+    Operator(&'static str),
+}
+
+type Evaluation<T> = Result<T, Failure>;
 
 impl Vm {
     fn charge(&mut self, n: usize) -> Evaluation<()> {
         self.remaining = self
             .remaining
             .checked_sub(n)
-            .ok_or("step work budget exceeded")?;
+            .ok_or(Failure::Budget(BudgetKind::Work))?;
         Ok(())
     }
 
@@ -68,8 +98,8 @@ impl Vm {
         row: usize,
     ) -> Evaluation<Value> {
         self.charge(code.len())?;
-        let stack = &mut self.stack;
         for ins in code {
+            let stack = &mut self.stack;
             match ins {
                 Instruction::Push(value) => stack.push(value.clone()),
                 Instruction::Read(slot) => {
@@ -78,11 +108,11 @@ impl Vm {
                 }
                 Instruction::Call(op) => {
                     let base = stack.len() - op.inputs.len();
-                    let output = (op.eval)(ctx, &stack[base..])?;
+                    let output = (op.eval)(ctx, &stack[base..]).map_err(Failure::Operator)?;
                     if output.kind() != op.output
                         || matches!(&output,Value::Text(s) if s.contains('\0'))
                     {
-                        return Err("invalid operator output");
+                        return Err(Failure::Operator("invalid operator output"));
                     }
                     stack.truncate(base);
                     stack.push(output);
@@ -91,20 +121,22 @@ impl Vm {
             // Charge copied text as well as opcodes so a large literal cannot fan out
             // into an unbounded set of pending string writes.
             if let Some(Value::Text(s)) = stack.last() {
-                self.remaining = self
-                    .remaining
-                    .checked_sub(s.len())
-                    .ok_or("step work budget exceeded")?;
+                let bytes = s.len();
+                self.charge(bytes)?;
             }
         }
-        debug_assert_eq!(stack.len(), 1);
-        Ok(stack.pop().unwrap())
+        debug_assert_eq!(self.stack.len(), 1);
+        Ok(self.stack.pop().unwrap())
     }
 }
 
 impl RuleEngine {
     /// Evaluate one natural evolution phase. No ECS mutation until all writes are checked.
     pub fn step(&mut self) -> Result<StepReport, RuleError> {
+        self.step_with_budget(StepBudget::default())
+    }
+
+    pub fn step_with_budget(&mut self, budget: StepBudget) -> Result<StepReport, RuleError> {
         let tick = self
             .world
             .tick
@@ -113,7 +145,8 @@ impl RuleEngine {
         let mut pending = Pending::default();
         let mut vm = Vm {
             stack: Vec::new(),
-            remaining: 8_000_000,
+            remaining: budget.work,
+            writes: budget.writes,
         };
         for (index, rule) in self.program.rules.iter().enumerate() {
             if !self.enabled(index) || tick % rule.every != 0 {
@@ -127,11 +160,14 @@ impl RuleEngine {
                     state: self.world.cell(position).expect("valid world position"),
                 };
                 self.evaluate(rule, ctx, row, &mut vm, &mut pending)
-                    .map_err(|reason| RuleError::Execution {
-                        tick,
-                        rule: rule.id.clone(),
-                        position,
-                        reason,
+                    .map_err(|failure| match failure {
+                        Failure::Budget(kind) => RuleError::Budget { tick, kind },
+                        Failure::Operator(reason) => RuleError::Execution {
+                            tick,
+                            rule: rule.id.clone(),
+                            position,
+                            reason,
+                        },
                     })
             };
             match rule.table {
@@ -192,8 +228,8 @@ impl RuleEngine {
             }
         }
         let start = pending.changes.len();
-        if start + rule.effects.len() > 100_000 {
-            return Err("step write budget exceeded");
+        if start + rule.effects.len() > vm.writes {
+            return Err(Failure::Budget(BudgetKind::Writes));
         }
         pending.matches += 1;
         for effect in &rule.effects {
@@ -201,7 +237,7 @@ impl RuleEngine {
             let key = match effect.to {
                 Destination::Cell => {
                     if !matches!(value, Value::Int(0..=255)) {
-                        return Err("state outside 0..255");
+                        return Err(Failure::Operator("state outside 0..255"));
                     }
                     Key::Cell(self.world.index(ctx.position).unwrap())
                 }

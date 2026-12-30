@@ -1,6 +1,6 @@
 # 四个 AI 的首场探索
 
-[项目首页](../README.md) · [实体 HTTP 协议](server.md) · [世界运行与回放](world.md)
+[项目首页](../README.md) · [实体 HTTP 协议](server.md) · [世界运行与回放](world.md) · [另开创造工坊](workshop.md)
 
 ## 启动首场
 
@@ -17,7 +17,7 @@ Windows [启动脚本](../scripts/play.ps1)编译并在后台运行独立的服�
 cargo run --locked -p myworld-server -- play isles-01 4 7878
 ```
 
-两种方式选一种。需要新开一局可用 `.\scripts\play.ps1 -World isles-02 -Count 6 -Port 7879`，人数支持 1 至 8。人数和接入配置在首次启动时固定。相同端口不能同时供两场使用。
+两种方式选一种。需要新开一局可用 `.\scripts\play.ps1 -World isles-02 -Count 6 -Port 7880`，人数支持 1 至 8。人数和接入配置在首次启动时固定。相同端口不能同时供两场使用。
 
 这场使用[公开探索预设](../crates/myworld-server/src/isles.rs)，本机首次创建时采样布局和部分规则参数，交给现有创世流程校验、试跑、归档。未调用独立大模型。具体档案留在服务端。公开源码可帮助推测规律，建议只给探索者下发自己的接入文件。
 

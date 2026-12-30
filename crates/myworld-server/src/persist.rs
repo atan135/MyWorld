@@ -1,5 +1,5 @@
 use super::{
-    Result,
+    Limits, Result,
     history::{BLOCK, Frame},
     room::{Profile, Room, State},
 };
@@ -37,11 +37,37 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    pub(crate) fn apply_limits(&mut self, limits: Limits) -> Result<()> {
+        limits.validate()?;
+        let world = self.room.engine.world();
+        if world.cells().len() > limits.max_cells {
+            return Err("world exceeds max_cells".into());
+        }
+        if world.entities().count() > limits.max_entities {
+            return Err("world exceeds max_entities".into());
+        }
+        self.room.limits = limits;
+        Ok(())
+    }
+
+    pub(crate) async fn advance(&mut self) -> Result<()> {
+        let advanced = self.room.step()?;
+        // On pause update runtime metadata at the current tick. Never create
+        // a duplicate ECS snapshot or seal a new history segment for it.
+        self.commit(advanced).await
+    }
+
     pub async fn play(root: &Path, id: &str, count: usize) -> Result<Self> {
         let profile = crate::isles::profile(count)?;
         let mut store = Store::directory(root, id)?;
         // Use the regular screening and archival path. Never draw a new layout on recovery.
         let engine = start(&mut store, crate::isles::sample).await?.engine;
+        Self::attach(store, Some(root), profile, engine).await
+    }
+    pub async fn workshop(root: &Path, id: &str, count: usize) -> Result<Self> {
+        let profile = crate::workshop::profile(count)?;
+        let mut store = Store::directory(root, id)?;
+        let engine = start(&mut store, crate::workshop::sample).await?.engine;
         Self::attach(store, Some(root), profile, engine).await
     }
     pub fn store_id(&self) -> &str {
@@ -287,7 +313,7 @@ impl Runtime {
             .filter(|f| f.tick <= tick && f.tick > tick - size)
             .collect::<Vec<_>>();
         Ok(
-            serde_json::json!({"world":self.store_id(),"first":first,"now":now,"tick":tick,
+            serde_json::json!({"world":self.store_id(),"first":first,"now":now,"tick":tick,"pause":self.room.state.pause,
             "revision":self.room.state.revision,"width":width,"height":height,
             "tick_ms":self.room.state.profile.tick_ms,"frames":recent}),
         )

@@ -59,7 +59,7 @@ pub fn prepare(runtime: &Runtime, root: &Path, addr: std::net::SocketAddr) -> Re
                 "POST /cancel":{"id":"your queued request ID"}
             },
             "action_shapes":[{"kind":"move","dx":1,"dy":0},{"kind":"operate","code":"integer from charter.operations","x":"integer","y":"integer"},{"kind":"say","text":"..."},{"kind":"wait"}],
-            "notes":["No remote proxy. Send this credential only to base_url. Never send it in chat.","Movement is one cardinal cell. Distances use Manhattan geometry. Coordinates are absolute, x grows right, y grows down.","Retry the identical request with the same id if the response is lost. HTTP 429 means wait for the appropriate tick. No submission is required to let time pass."]
+            "notes":["No remote proxy. Send this credential only to base_url. Never send it in chat.","Movement is one cardinal cell. Distances use Manhattan geometry. Coordinates are absolute, x grows right, y grows down.","Retry the identical request with the same id if the response is lost. HTTP 429 means wait for the appropriate tick. No submission is required to let time pass.","If paused is true or HTTP 503 returns world_paused, stop submitting requests and notify the operator. Your existing plans are retained."]
         });
         private_file(
             &dir,

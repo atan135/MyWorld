@@ -1,8 +1,9 @@
 use crate::Result;
 use crate::history::History;
+use crate::limits::{Limits, Pause, Resource};
 use myworld_core::{
     EntityId, Position,
-    rules::{Operators, RuleEngine},
+    rules::{BudgetKind, Operators, RuleEngine, RuleError},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -156,6 +157,8 @@ struct Resident {
     confirmed: Option<i64>,
     acted: Option<i64>,
     spoke: Option<i64>,
+    #[serde(skip)]
+    edits: usize,
     plans: VecDeque<Plan>,
     messages: VecDeque<Message>,
 }
@@ -169,7 +172,13 @@ impl Resident {
         self.plans.drain(..completed.saturating_sub(HISTORY));
     }
 
-    fn submit(&mut self, profile: &Profile, now: i64, request: Request) -> Response {
+    fn submit(
+        &mut self,
+        profile: &Profile,
+        now: i64,
+        request: Request,
+        max_edits: usize,
+    ) -> Response {
         if let Some(p) = self.plans.iter().find(|p| p.request.id == request.id) {
             return if p.request == request {
                 Ok((json!(p), false))
@@ -202,6 +211,10 @@ impl Resident {
         {
             return Err("frequency");
         }
+        if self.edits >= max_edits {
+            return Err("plan_edit_limit");
+        }
+        self.edits += 1;
         self.last_id = request.id;
         let plan = Plan {
             request,
@@ -213,7 +226,7 @@ impl Resident {
         Ok((reply, true))
     }
 
-    fn cancel(&mut self, id: u64) -> Response {
+    fn cancel(&mut self, id: u64, max_edits: usize) -> Response {
         let p = self
             .plans
             .iter_mut()
@@ -221,9 +234,11 @@ impl Resident {
             .ok_or("unknown_id")?;
         match p.status {
             Status::Cancelled => return Ok((json!(p), false)),
+            Status::Queued if self.edits >= max_edits => return Err("plan_edit_limit"),
             Status::Queued => p.status = Status::Cancelled,
             _ => return Err("already_settled"),
         }
+        self.edits += 1;
         let reply = json!(p);
         self.prune();
         Ok((reply, true))
@@ -242,11 +257,14 @@ pub(crate) struct State {
     residents: BTreeMap<String, Resident>,
     #[serde(default)]
     pub history: History,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause: Option<Pause>,
 }
 
 pub(crate) struct Room {
     pub engine: RuleEngine,
     pub state: State,
+    pub limits: Limits,
 }
 
 fn distance(p: Position, q: Position) -> u32 {
@@ -284,6 +302,7 @@ impl Room {
                     confirmed: None,
                     acted: None,
                     spoke: None,
+                    edits: 0,
                     plans: VecDeque::new(),
                     messages: VecDeque::new(),
                 },
@@ -292,6 +311,7 @@ impl Room {
         let engine = RuleEngine::resume(world, &Operators::default())?;
         let mut room = Self {
             engine,
+            limits: Limits::default(),
             state: State {
                 version: 1,
                 world: id.to_owned(),
@@ -300,6 +320,7 @@ impl Room {
                 profile,
                 residents,
                 history: History::default(),
+                pause: None,
             },
         };
         room.record(vec![]);
@@ -313,6 +334,9 @@ impl Room {
             || state.revision < 0
             || state.tick != engine.world().tick()
             || state.profile != *profile
+            || state
+                .pause
+                .is_some_and(|p| p.limit == 0 || state.tick.checked_add(1) != Some(p.failed_tick))
             || state.residents.keys().ne(profile.residents.keys())
         {
             return Err("world, profile or checkpoint mismatch".into());
@@ -337,7 +361,11 @@ impl Room {
                 return Err("invalid resident or plan in checkpoint".into());
             }
         }
-        let mut room = Self { engine, state };
+        let mut room = Self {
+            engine,
+            state,
+            limits: Limits::default(),
+        };
         if room.state.history.frames.is_empty() {
             // Older checkpoints never recorded observations. Start at the restored step.
             room.record(vec![]);
@@ -347,6 +375,17 @@ impl Room {
             room.engine.world().cells(),
             &room.positions(),
         )?;
+        // Recover the current step's edit counters even from pre-budget files.
+        for event in &room.state.history.current().events {
+            if matches!(event["kind"].as_str(), Some("queued" | "cancelled")) {
+                let name = event["actor"].as_str().ok_or("missing edit actor")?;
+                room.state
+                    .residents
+                    .get_mut(name)
+                    .ok_or("unknown edit actor")?
+                    .edits += 1;
+            }
+        }
         Ok(room)
     }
 
@@ -380,6 +419,9 @@ impl Room {
         let p = &self.state.profile;
         let now = self.state.tick;
         let resident = self.state.residents.get_mut(name).ok_or("unauthorized")?;
+        if self.state.pause.is_some() && !matches!(command, Command::Charter | Command::Inbox) {
+            return Err("world_paused");
+        }
         match command {
             Command::Charter => Ok((
                 json!({
@@ -397,7 +439,8 @@ impl Room {
                 false,
             )),
             Command::Submit(request) => {
-                let (reply, dirty) = resident.submit(p, now, request)?;
+                let (reply, dirty) =
+                    resident.submit(p, now, request, self.limits.max_plan_edits)?;
                 if dirty {
                     self.state
                         .history
@@ -408,7 +451,7 @@ impl Room {
                 Ok((reply, dirty))
             }
             Command::Cancel(id) => {
-                let (reply, dirty) = resident.cancel(id)?;
+                let (reply, dirty) = resident.cancel(id, self.limits.max_plan_edits)?;
                 if dirty {
                     self.state
                         .history
@@ -442,10 +485,19 @@ impl Room {
                 if resident.observed.is_some_and(|t| now - t < p.observe_gap) {
                     return Err("frequency");
                 }
-                resident.observed = Some(now);
                 let world = self.engine.world();
                 let center = world.position(resident.entity).unwrap();
                 let mut cells = Vec::new();
+                let used: usize = self
+                    .state
+                    .history
+                    .current()
+                    .views
+                    .values()
+                    .filter_map(|view| view.get("cells")?.as_array())
+                    .map(Vec::len)
+                    .sum();
+                let available = self.limits.max_view_cells.saturating_sub(used);
                 let radius = p.view as i32;
                 for y in (center.y - radius).max(0)..=center.y.saturating_add(radius) {
                     for x in (center.x - radius).max(0)..=center.x.saturating_add(radius) {
@@ -453,10 +505,14 @@ impl Room {
                         if distance(center, pos) <= p.view
                             && let Some(state) = world.cell(pos)
                         {
+                            if cells.len() >= available {
+                                return Err("view_limit");
+                            }
                             cells.push(json!({"x":x,"y":y,"state":state}))
                         }
                     }
                 }
+                resident.observed = Some(now);
                 let nearby: Vec<_> = self
                     .state
                     .residents
@@ -477,54 +533,79 @@ impl Room {
         }
     }
 
-    /// Work only against step-start positions and cells until every eligible action is collected.
-    pub fn step(&mut self) -> Result<()> {
+    fn pause(&mut self, failed_tick: i64, reason: Resource) -> bool {
+        let limit = self.limits.ceiling(reason);
+        self.state.pause = Some(Pause {
+            failed_tick,
+            reason,
+            limit,
+        });
+        eprintln!("World paused before tick {failed_tick}: {reason:?} limit {limit}");
+        false
+    }
+
+    /// On a budget stop only the pause marker changes. Receipts and deliveries are
+    /// published after the natural phase succeeds, never during planning.
+    pub fn step(&mut self) -> Result<bool> {
         let tick = self.state.tick.checked_add(1).ok_or("tick overflow")?;
+        if self
+            .limits
+            .max_history_frames
+            .is_some_and(|n| (tick - self.state.history.first) as u64 >= n as u64)
+        {
+            return Ok(self.pause(tick, Resource::HistoryFrames));
+        }
         let p = &self.state.profile;
         let world = self.engine.world();
-        let positions: BTreeMap<_, _> = self
-            .state
-            .residents
-            .iter()
-            .map(|(n, r)| (n.clone(), world.position(r.entity).unwrap()))
-            .collect();
+        let positions = self.positions();
         let mut moves = Vec::new();
         let mut writes = BTreeMap::new();
-        let mut speech = Vec::new();
-        let mut events = Vec::new();
-        for (name, r) in &mut self.state.residents {
+        let mut deliveries = Vec::new();
+        let mut due = Vec::new();
+        for (name, r) in &self.state.residents {
             let origin = positions[name];
-            for plan in &mut r.plans {
+            for (index, plan) in r.plans.iter().enumerate() {
                 if plan.status != Status::Queued || plan.tick != tick {
                     continue;
                 }
                 let action = &plan.request.action;
-                if action.speech() {
-                    r.spoke = Some(tick)
-                } else {
-                    r.acted = Some(tick)
-                }
                 // Hidden preconditions and collisions do not leak through operation receipts.
-                plan.status = Status::Settled;
+                let mut status = Status::Settled;
                 match action {
                     Action::Wait {} => {}
-                    Action::Say { text } => speech.push((name.clone(), text.clone())),
+                    Action::Say { text } => {
+                        for (to, at) in &positions {
+                            if to != name && distance(origin, *at) <= p.hearing {
+                                if deliveries.len() >= self.limits.max_deliveries {
+                                    return Ok(self.pause(tick, Resource::Deliveries));
+                                }
+                                deliveries.push((
+                                    to.clone(),
+                                    Message {
+                                        tick,
+                                        from: name.clone(),
+                                        text: text.clone(),
+                                    },
+                                ));
+                            }
+                        }
+                    }
                     Action::Move { dx, dy } => {
                         let dest = Position {
                             x: origin.x.saturating_add(*dx),
                             y: origin.y.saturating_add(*dy),
                         };
                         if world.cell(dest).is_some() {
-                            moves.push((r.entity, dest))
+                            moves.push((r.entity, origin, dest))
                         } else {
-                            plan.status = Status::Unreachable
+                            status = Status::Unreachable
                         }
                     }
                     Action::Operate { code, x, y } => {
                         let dest = Position { x: *x, y: *y };
                         let op = p.operations.iter().find(|o| o.code == *code).unwrap();
                         if distance(origin, dest) > p.reach || world.cell(dest).is_none() {
-                            plan.status = Status::Unreachable;
+                            status = Status::Unreachable;
                         } else if let Some([_, new]) = op
                             .transitions
                             .iter()
@@ -547,38 +628,75 @@ impl Room {
                         }
                     }
                 }
-                events.push(json!({"actor":name,"kind":"result","plan":plan}));
+                due.push((name.clone(), index, status));
             }
+        }
+        // The rule engine stages its own changes. Only actor edits need an undo log.
+        let mut previous = Vec::new();
+        for ((x, y), value) in writes {
+            if let Some((_, new)) = value {
+                let pos = Position { x, y };
+                previous.push((
+                    pos,
+                    self.engine.world().cell(pos).expect("validated target"),
+                ));
+                self.engine.set_cell(pos, new)?;
+            }
+        }
+        for &(id, _, dest) in &moves {
+            self.engine.set_position(id, dest)?;
+        }
+        if let Err(error) = self.engine.step_with_budget(self.limits.budget()) {
+            for (pos, value) in previous {
+                self.engine.set_cell(pos, value)?;
+            }
+            for (id, origin, _) in moves {
+                self.engine.set_position(id, origin)?;
+            }
+            let reason = match error {
+                RuleError::Budget {
+                    kind: BudgetKind::Work,
+                    ..
+                } => Resource::Work,
+                RuleError::Budget {
+                    kind: BudgetKind::Writes,
+                    ..
+                } => Resource::Writes,
+                _ => return Err(error.into()),
+            };
+            return Ok(self.pause(tick, reason));
+        }
+        let mut events = Vec::new();
+        for (name, index, status) in due {
+            let r = self.state.residents.get_mut(&name).unwrap();
+            let plan = &mut r.plans[index];
+            if plan.request.action.speech() {
+                r.spoke = Some(tick);
+            } else {
+                r.acted = Some(tick);
+            }
+            plan.status = status;
+            events.push(json!({"actor":name,"kind":"result","plan":plan}));
+        }
+        for r in self.state.residents.values_mut() {
+            r.edits = 0;
             if r.acted == Some(tick) || r.spoke == Some(tick) {
                 r.prune();
             }
         }
-        for (from, text) in speech {
-            for (name, r) in &mut self.state.residents {
-                if name != &from && distance(positions[&from], positions[name]) <= p.hearing {
-                    events.push(json!({"actor":name,"kind":"message","from":from,"text":text}));
-                    if r.messages.len() >= MAIL {
-                        r.messages.pop_front();
-                    }
-                    r.messages.push_back(Message {
-                        tick,
-                        from: from.clone(),
-                        text: text.clone(),
-                    });
-                }
+        for (name, message) in deliveries {
+            events.push(
+                json!({"actor":name,"kind":"message","from":message.from,"text":message.text}),
+            );
+            let mailbox = &mut self.state.residents.get_mut(&name).unwrap().messages;
+            if mailbox.len() >= MAIL {
+                mailbox.pop_front();
             }
+            mailbox.push_back(message);
         }
-        for (id, pos) in moves {
-            self.engine.set_position(id, pos)?;
-        }
-        for ((x, y), value) in writes {
-            if let Some((_, new)) = value {
-                self.engine.set_cell(Position { x, y }, new)?;
-            }
-        }
-        self.engine.step()?;
+        self.state.pause = None;
         self.state.tick = tick;
         self.record(events);
-        Ok(())
+        Ok(true)
     }
 }
