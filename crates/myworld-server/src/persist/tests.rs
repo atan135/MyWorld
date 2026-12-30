@@ -24,6 +24,43 @@ async fn isolated_store(id: &str) -> Result<Store> {
 
 #[tokio::test]
 #[ignore = "requires MYWORLD_TEST_DATABASE_URL for an isolated test database"]
+async fn postgres_restores_new_material_before_its_next_pulse() -> Result<()> {
+    let mut store = isolated_store("growth").await?;
+    myworld_genesis::start(&mut store, crate::growth::sample).await?;
+    let profile = crate::growth::profile(4)?;
+    let mut rt = Runtime::open(store, None, profile.clone(), false).await?;
+    rt.room.handle(
+        "g1-ash",
+        Command::Submit(Request {
+            id: 1,
+            at: None,
+            action: Action::Operate {
+                code: 42,
+                x: 37,
+                y: 24,
+            },
+        }),
+    )?;
+    let index = 23 * 85 + 37;
+    let output = 22 * 85 + 38;
+    assert_eq!(rt.room.engine.world().cells()[index], 0);
+    rt.advance().await?;
+    let snapshot = rt.room.engine.world().snapshot();
+    let mut rt = Runtime::open(rt.store, None, profile, false).await?;
+    assert_eq!(rt.room.engine.world().snapshot(), snapshot);
+    assert_eq!(rt.room.engine.world().cells()[index], 24);
+    rt.advance().await?;
+    assert_eq!(rt.room.engine.world().cells()[output], 24);
+    rt.advance().await?;
+    assert_eq!(rt.room.engine.world().cells()[output], 0);
+    let frames = rt.watch(None).await?;
+    assert_eq!(frames["frames"][1]["cells"][index], 24);
+    assert_eq!(frames["frames"][2]["cells"][output], 24);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires MYWORLD_TEST_DATABASE_URL for an isolated test database"]
 async fn postgres_handoff_commits_the_grid_roster_and_history_together() -> Result<()> {
     let mut store = isolated_store("lineage").await?;
     myworld_genesis::start(&mut store, crate::lineage::sample).await?;

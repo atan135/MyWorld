@@ -8,17 +8,23 @@ param(
     [switch]$Workshop,
     [switch]$Relay,
     [switch]$Lineage,
+    [switch]$Growth,
     [ValidateRange(2,2147483647)][int]$Generation,
     [string]$Limits
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $mode = 'play'
-if (($Relay -and $Workshop) -or ($Lineage -and ($Relay -or $Workshop))) { throw 'Choose only one preset.' }
-if ($Action -eq 'Next' -and (!$Lineage -or !$PSBoundParameters.ContainsKey('Generation'))) {
-    throw 'Use Next -Lineage -Generation N to select the next generation explicitly.'
+if (@($Relay,$Workshop,$Lineage,$Growth).Where({ $_ }).Count -gt 1) { throw 'Choose only one preset.' }
+if ($Action -eq 'Next' -and (!($Lineage -or $Growth) -or !$PSBoundParameters.ContainsKey('Generation'))) {
+    throw 'Use Next with -Lineage or -Growth and specify -Generation N.'
 }
 if ($Action -ne 'Next' -and $PSBoundParameters.ContainsKey('Generation')) { throw 'Generation requires Next.' }
+if ($Growth) {
+    $mode = 'growth'
+    if (!$PSBoundParameters.ContainsKey('World')) { $World = 'growth-01' }
+    if (!$PSBoundParameters.ContainsKey('Port')) { $Port = 7890 }
+}
 if ($Lineage) {
     $mode = 'lineage'
     if (!$PSBoundParameters.ContainsKey('World')) { $World = 'lineage-01' }
@@ -49,7 +55,7 @@ if (Test-Path -LiteralPath $info) {
     }
 }
 if ($Action -eq 'Next') {
-    if (!$running -or $record.mode -ne 'lineage') { throw 'Start the lineage world first.' }
+    if (!$running -or $record.mode -ne $mode) { throw "Start the $mode world first." }
     Add-Type -AssemblyName System.Net.Http
     $handler = [System.Net.Http.HttpClientHandler]::new()
     $handler.UseProxy = $false
@@ -81,7 +87,7 @@ if (-not $running) {
     $launchArgs = @($mode,$World,$Count,$Port)
     $resolvedLimits = $null
     if (!$Limits -and $record.limits) { $Limits = $record.limits }
-    if (!$Limits -and ($Workshop -or $Relay -or $Lineage)) {
+    if (!$Limits -and ($Workshop -or $Relay -or $Lineage -or $Growth)) {
         $Limits = Join-Path $dir 'limits.json'
         if (!(Test-Path -LiteralPath $Limits)) {
             Copy-Item -LiteralPath (Join-Path $root "crates\myworld-server\examples\$mode-limits.json") -Destination $Limits
@@ -116,7 +122,7 @@ if (-not $running) {
 Write-Output "World $World   PID $($running.Id)   Explorers $($record.count)   http://127.0.0.1:$($record.port)/v1"
 if ($record.limits) { Write-Output "Limits: $($record.limits)" }
 Write-Output "Observer: $invitations\observer.html"
-if ($record.mode -eq 'lineage') {
+if ($record.mode -in 'lineage','growth') {
     $summary = Get-Content -Raw -LiteralPath (Join-Path $homeDir "runtime-$World.json") -Encoding UTF8 | ConvertFrom-Json
     Write-Output "Generation $($summary.state.generation)   Tick $($summary.state.tick)"
     Write-Output "Current private access files: $invitations\join-g$($summary.state.generation)-*.json"

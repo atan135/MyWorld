@@ -22,7 +22,11 @@ const SLOTS: &[(&str, i32, i32)] = &[
 ];
 
 pub fn profile(count: usize) -> Result<Profile> {
-    let mut p = relay::profile_for(count, SLOTS)?;
+    profile_for(count, SLOTS)
+}
+
+pub(crate) fn profile_for(count: usize, slots: &[(&str, i32, i32)]) -> Result<Profile> {
+    let mut p = relay::profile_for(count, slots)?;
     p.generations = true;
     p.blocked_states.insert(31);
     p.operations
@@ -46,10 +50,26 @@ pub fn profile(count: usize) -> Result<Profile> {
     Ok(p)
 }
 
-fn pulses(neighborhood: &str) -> Value {
+pub(crate) fn pulses(neighborhood: &str) -> Value {
     json!({"op":"add","args":[
         {"op":neighborhood,"args":[9]}, {"op":neighborhood,"args":[24]}
     ]})
+}
+
+pub(crate) fn material_rules() -> Vec<Value> {
+    // Both pulse types interact. Only the original substrate responds to footsteps.
+    let one = json!({"op":"eq","args":[pulses("count8"),1]});
+    let adjacent = json!({"op":"eq","args":[pulses("count4"),1]});
+    vec![
+        rule("cascade", 1, vec![matches(4), one.clone()], 9, 1),
+        rule("cool", 1, vec![matches(9)], 2, 0),
+        rule("rest", 1, vec![matches(2)], 4, 0),
+        rule("conduct", 1, vec![matches(23), one], 24, 1),
+        rule("fade", 1, vec![matches(24)], 25, 0),
+        rule("settle", 1, vec![matches(25)], 23, 0),
+        rule("change", 1, vec![matches(30), adjacent.clone()], 31, 0),
+        rule("revert", 1, vec![matches(31), adjacent], 30, 0),
+    ]
 }
 
 pub fn sample() -> Result<(Policy, Provider)> {
@@ -62,19 +82,7 @@ pub fn sample() -> Result<(Policy, Provider)> {
         cells[i + 2 * WIDTH] = 30;
         cells[i - 3] = 7;
     }
-    // Both pulse types interact. Only the original substrate responds to footsteps.
-    let one = json!({"op":"eq","args":[pulses("count8"),1]});
-    let adjacent = json!({"op":"eq","args":[pulses("count4"),1]});
-    let rules = vec![
-        rule("cascade", 1, vec![matches(4), one.clone()], 9, 1),
-        rule("cool", 1, vec![matches(9)], 2, 0),
-        rule("rest", 1, vec![matches(2)], 4, 0),
-        rule("conduct", 1, vec![matches(23), one], 24, 1),
-        rule("fade", 1, vec![matches(24)], 25, 0),
-        rule("settle", 1, vec![matches(25)], 23, 0),
-        rule("change", 1, vec![matches(30), adjacent.clone()], 31, 0),
-        rule("revert", 1, vec![matches(31), adjacent], 30, 0),
-    ];
+    let rules = material_rules();
     let duration = rand::thread_rng().gen_range(4..=7);
     let source = relay::with_materials(WIDTH, HEIGHT, cells, duration, rules, pulses("count8"));
     let policy = serde_json::from_value(json!({

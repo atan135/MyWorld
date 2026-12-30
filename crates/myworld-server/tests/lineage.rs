@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
-async fn three_groups(base: &str, folder: &Path) -> Result<()> {
+async fn three_groups(base: &str, folder: &Path, slots: [&str; 4]) -> Result<()> {
     let host = Client::builder().no_proxy().build()?;
     let operator = fs::read_to_string(folder.join("operator.key"))?;
     let observer = fs::read_to_string(folder.join("observer.key"))?;
@@ -48,8 +48,12 @@ async fn three_groups(base: &str, folder: &Path) -> Result<()> {
                 StatusCode::UNAUTHORIZED
             );
         }
-        assert!(!folder.join(format!("join-g{}-iris.json", n + 1)).exists());
-        for slot in ["iris", "jade", "kite", "lark"] {
+        assert!(
+            !folder
+                .join(format!("join-g{}-{}.json", n + 1, slots[0]))
+                .exists()
+        );
+        for slot in slots {
             let actor = format!("g{n}-{slot}");
             let file = fs::read_to_string(folder.join(format!("join-{actor}.json")))?;
             assert!(!file.contains(&operator) && !file.contains(&observer));
@@ -88,7 +92,7 @@ async fn three_groups(base: &str, folder: &Path) -> Result<()> {
             assert_eq!(frame["actor"], actor);
             assert_eq!(frame["nearby"], json!([]));
             assert!(frame.get("positions").is_none());
-            if n == 1 && slot == "iris" {
+            if n == 1 && slot == slots[0] {
                 let plan = json!({"id":1,"at":120,"action":{"kind":"wait"}});
                 client
                     .post(format!("{base}/v1/actions"))
@@ -141,6 +145,24 @@ async fn three_groups(base: &str, folder: &Path) -> Result<()> {
 }
 
 #[tokio::test]
+async fn growth_replaces_clients_and_keeps_the_observer_separate() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let keys = dir.path().join("keys");
+    let folder = keys.join("world-field");
+    let limits: Limits = serde_json::from_str(include_str!("../examples/growth-limits.json"))?;
+    let rt = Runtime::growth(dir.path(), "field", 4).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let trial = three_groups(&base, &folder, ["ash", "beech", "cedar", "elm"]);
+    tokio::select! {
+        biased;
+        result=serve_with_limits(listener,rt,&keys,limits)=>{result?;panic!("early exit")},
+        result=timeout(Duration::from_secs(25),trial)=>result??,
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn host_can_replace_four_clients_twice_without_restarting() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let keys = dir.path().join("keys");
@@ -152,7 +174,7 @@ async fn host_can_replace_four_clients_twice_without_restarting() -> Result<()> 
     tokio::select! {
         biased;
         result=serve_with_limits(listener,rt,&keys,limits)=>{result?;panic!("early exit")},
-        result=timeout(Duration::from_secs(25),three_groups(&base,&folder))=>result??,
+        result=timeout(Duration::from_secs(25),three_groups(&base,&folder,["iris","jade","kite","lark"]))=>result??,
     }
     let rt = Runtime::lineage(dir.path(), "trial", 4).await?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;

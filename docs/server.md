@@ -53,7 +53,7 @@ cargo run --locked -p myworld-server -- serve .myworld one crates/myworld-server
 
 ## 主持人换代
 
-启用换代的世界使用单独的本机主持凭证 `operator.key`。以该凭证作 Bearer 令牌，向 `POST /host/generation` 提交下一代的编号，例如 `{"generation":2}`。主持凭证只由主持人保管，不放进观察台或探索者邀请。推荐使用[长原主持脚本](lineage.md)，直接连接回环地址并禁用代理和重定向。
+启用换代的世界使用单独的本机主持凭证 `operator.key`。以该凭证作 Bearer 令牌，向 `POST /host/generation` 提交下一代的编号，例如 `{"generation":2}`。主持凭证只由主持人保管，不放进观察台或探索者邀请。推荐使用主持脚本，按[长原](lineage.md)或[繁衍原野](growth.md)手册选择对应的开关。脚本直接连接回环地址并禁用代理和重定向。
 
 只有当代已有实体成功观察或提交获受理的行动、全员没有待执行预约、世界未暂停时才允许换代。代次必须正好加一。条件不满足时返回 409。成功时，服务在下一个正常结算步完成自然演化，再移除旧实体并登记新实体。返回的 `generation`、`tick` 和 `actors` 分别表示新代次、交接步号和新名单。上一代的令牌失效，新身份不继承收件箱或行动回执。历史仍按各步当时的名单回放。
 

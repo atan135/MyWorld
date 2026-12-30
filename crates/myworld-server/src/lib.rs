@@ -1,6 +1,7 @@
 //! Single-writer world runner and private entity HTTP API.
 #![forbid(unsafe_code)]
 mod access;
+mod growth;
 mod history;
 mod isles;
 mod limits;

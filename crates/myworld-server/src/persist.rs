@@ -93,6 +93,12 @@ impl Runtime {
         let engine = start(&mut store, crate::lineage::sample).await?.engine;
         Self::attach(store, Some(root), profile, engine).await
     }
+    pub async fn growth(root: &Path, id: &str, count: usize) -> Result<Self> {
+        let profile = crate::growth::profile(count)?;
+        let mut store = Store::directory(root, id)?;
+        let engine = start(&mut store, crate::growth::sample).await?.engine;
+        Self::attach(store, Some(root), profile, engine).await
+    }
     pub fn store_id(&self) -> &str {
         self.store.id()
     }

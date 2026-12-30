@@ -10,7 +10,7 @@ let key=location.hash.slice(1)||sessionStorage.getItem(storeKey)||"";
 if(location.hash) history.replaceState(null,"","/watch");
 const canvas=$("#grid"),ctx=canvas.getContext("2d");
 const names=["#76f1bf","#ffb367","#b49bff","#59cef9","#ff82ab","#f3da6d","#96ef79","#ff9588"];
-const colors={0:"#172e41",2:"#647ecc",4:"#318980",7:"#47536f",9:"#ffb365",13:"#b988fa",23:"#337ab6",24:"#65ebfc",25:"#385586",30:"#ab7551",31:"#f37d88",83:"#478bb1",84:"#5fffe9"};
+const colors={0:"#172e41",2:"#647ecc",4:"#318980",7:"#47536f",9:"#ffb365",13:"#b988fa",23:"#337ab6",24:"#65ebfc",25:"#385586",30:"#ab7551",31:"#f37d88",40:"#83c46d",41:"#de885e",83:"#478bb1",84:"#5fffe9"};
 let data,frame,actors=[],selected,live=true,playing=false,local=false,over=null,geometry;
 let current=0,latest=0,seq=0,timer,sliderDelay;
 const label=s=>s.charAt(0).toUpperCase()+s.slice(1);
@@ -135,7 +135,7 @@ async function fetchData(at="latest"){
   }
   if(data && data.revision===next.revision && current===next.tick && data.world===next.world){syncTime();return;}
   data=next;current=data.tick;latest=data.now;frame=data.frames.at(-1);
-  $("#title").textContent=(data.width===31&&data.height===19)?"潮汐群岛":(data.width===35&&data.height===23)?"创造工坊":(data.width===81&&data.height===51)?"长原":"世界地图";
+  $("#title").textContent=({"31x19":"潮汐群岛","35x23":"创造工坊","81x51":"长原","85x55":"繁衍原野"})[data.width+"x"+data.height]||"世界地图";
   render();
  }catch(err){if(seq===version){status("连接中断",false);if(!data){$("#gate").hidden=false;$("#problem").textContent="无法连接服务，请检查服务是否运行。";}}}
 }

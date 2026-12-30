@@ -6,7 +6,7 @@ use std::{env, path::Path};
 use tokio::net::TcpListener;
 
 const USAGE: &str = "usage: myworld-server [--limits FILE] \
-    play|workshop|relay|lineage [WORLD [COUNT [PORT]]] | demo [PORT] | serve DIR|--postgres WORLD PROFILE KEY_DIR [PORT]";
+    play|workshop|relay|lineage|growth [WORLD [COUNT [PORT]]] | demo [PORT] | serve DIR|--postgres WORLD PROFILE KEY_DIR [PORT]";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
@@ -21,6 +21,10 @@ async fn main() -> Result<()> {
             serde_json::from_str(include_str!("../examples/workshop-limits.json"))?,
             args.as_slice(),
         ),
+        [cmd, ..] if cmd == "growth" => (
+            serde_json::from_str(include_str!("../examples/growth-limits.json"))?,
+            args.as_slice(),
+        ),
         [cmd, ..] if cmd == "lineage" => (
             serde_json::from_str(include_str!("../examples/lineage-limits.json"))?,
             args.as_slice(),
@@ -33,6 +37,7 @@ async fn main() -> Result<()> {
     };
     limits.validate()?;
     let (default_id, default_port) = match args.first().map(String::as_str) {
+        Some("growth") => ("growth-01", 7890),
         Some("lineage") => ("lineage-01", 7888),
         Some("relay") => ("relay-01", 7880),
         Some("workshop") => ("workshop-01", 7879),
@@ -40,13 +45,16 @@ async fn main() -> Result<()> {
     };
     let (runtime, keys, port) = match args {
         [cmd, extra @ ..]
-            if matches!(cmd.as_str(), "play" | "workshop" | "relay" | "lineage")
-                && extra.len() <= 3 =>
+            if matches!(
+                cmd.as_str(),
+                "play" | "workshop" | "relay" | "lineage" | "growth"
+            ) && extra.len() <= 3 =>
         {
             let root = Path::new(".myworld");
             let id = extra.first().map(String::as_str).unwrap_or(default_id);
             let count = extra.get(1).map(|s| s.parse()).transpose()?.unwrap_or(4);
             let runtime = match cmd.as_str() {
+                "growth" => Runtime::growth(root, id, count).await?,
                 "lineage" => Runtime::lineage(root, id, count).await?,
                 "relay" => Runtime::relay(root, id, count).await?,
                 "workshop" => Runtime::workshop(root, id, count).await?,
