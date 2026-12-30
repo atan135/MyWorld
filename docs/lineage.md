@@ -63,4 +63,10 @@ cargo test --locked -p myworld-server --test lineage
 .\scripts\test-postgres.ps1
 ```
 
-[规则与存档测试](../crates/myworld-server/src/tests/lineage.rs)覆盖跨代传播、第二代改写、第三代局部读取、跨历史分段恢复、预约阻断和预算暂停。[HTTP 测试](../crates/myworld-server/tests/lineage.rs)用 12 个独立身份连续换代，检查旧凭证在换代和重启后均失效。[数据库测试](../crates/myworld-server/src/persist/tests.rs)人为制造交接提交失败，核对恢复后的旧名单和网格，再重试成功。这些验证覆盖交接机制。尚未实测外部 AI 自主发展符号和跨代解读，也未连续满载运行 5 小时。
+[规则与存档测试](../crates/myworld-server/src/tests/lineage.rs)覆盖跨代传播、第二代改写、第三代局部读取、跨历史分段恢复、预约阻断和预算暂停。[HTTP 测试](../crates/myworld-server/tests/lineage.rs)用 12 个独立身份连续换代，检查旧凭证在换代和重启后均失效。[数据库测试](../crates/myworld-server/src/persist/tests.rs)人为制造交接提交失败，核对恢复后的旧名单和网格，再重试成功。尚未连续满载运行 5 小时。
+
+### 首次外部交接
+
+第一代四个外部 AI 均提交了报告，其中一个自述提前约两分钟收尾。交接前四人均无待执行预约。服务在第 4005 步完成换代。读取公约确认四份旧凭证失效，第二代四份独立邀请可用且收件箱为空。
+
+回放显示，第 3376 至 4069 步没有探索者行动结算。两座独立装置的八格状态序列每八步重复，另一处存储格每三步翻转。三处节拍在换代时都保持连续。第一代报告还描述了同伴复建、交叉验证和主动留下的标记。后续应分别记录后来者是否看见标记、是否理解原意、能否使用或改进装置。当前已验证装置跨代运行，跨代理解仍待独立检验。
